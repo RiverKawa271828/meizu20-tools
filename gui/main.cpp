@@ -408,8 +408,11 @@ private:
 		}
 		if (m_modemPath.isEmpty())
 			m_modemPath = modemPath();
-		if (m_nmeaPending || m_modemPath.isEmpty())
+		if (m_nmeaPending || m_modemPath.isEmpty()) {
+			qInfo() << "gnss-dbg: poll skip pending" << m_nmeaPending
+				<< "modemPath" << m_modemPath;
 			return;
+		}
 		/* MM keeps the LAST NMEA in the property even after the engine
 		 * stops producing (e.g. the last outdoor fix), so a fix only
 		 * counts while the sentence is still changing: every live GGA
@@ -433,8 +436,11 @@ private:
 			m_nmeaPending = false;
 			QDBusPendingReply<QDBusVariant> reply = *self;
 			self->deleteLater();
-			if (!reply.isValid())
+			if (!reply.isValid()) {
+				qWarning() << "gnss-dbg: Get FAILED:"
+					   << reply.error().message();
 				return;
+			}
 			handleNmea(reply.value().variant());
 		});
 	}
@@ -459,12 +465,15 @@ private:
 			m_lastNmea = nmea;
 			m_lastNmeaChangeMs = now;
 		}
-		const bool fresh = !nmea.isEmpty() && (now - m_lastNmeaChangeMs) < 12000;
-		const NmeaFix fix = fresh ? parse_nmea(nmea) : NmeaFix();
-		if (!fix.valid) {
-			clearFix();
-			return;
-		}
+	const bool fresh = !nmea.isEmpty() && (now - m_lastNmeaChangeMs) < 12000;
+	const NmeaFix fix = fresh ? parse_nmea(nmea) : NmeaFix();
+	qInfo() << "gnss-dbg: poll nmea_len" << nmea.size() << "fresh" << fresh
+		<< "valid" << fix.valid << "age_ms"
+		<< (now - m_lastNmeaChangeMs);
+	if (!fix.valid) {
+		clearFix();
+		return;
+	}
 		m_fix = true;
 		m_lat = fix.lat;
 		m_lon = fix.lon;
