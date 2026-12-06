@@ -87,10 +87,19 @@ TB="$PKGNAME-$PKGVER-r$NREL.tar.gz"
 
 say "repo $GH_USER/$PKGNAME @ $SHA -> tag $TAG (pkgrel $CURL -> $NREL)"
 
-# 4 ── tag + push
-git tag -f "$TAG" HEAD
-git push origin master
-git push origin "$TAG"
+# 4 ── tag + push (remote tag = source of truth: if the release tag already
+# exists remotely, adopt it — a rerun after a failed mid-ceremony must not
+# rewrite history, and script-only commits past the tag are not packaged)
+RTSHA=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+if [ -n "$RTSHA" ]; then
+	say "tag $TAG already on remote ($(echo "$RTSHA" | cut -c1-8)) — adopting"
+	git tag -f "$TAG" "$RTSHA"
+else
+	git tag "$TAG" HEAD
+	git push origin master
+	git push origin "$TAG"
+fi
+git push origin master || true
 
 # 5 ── deterministic tarball + GitHub release (published, not draft)
 git archive --format=tar.gz --prefix="${TB%.tar.gz}/" "$TAG" -o "$TB"
