@@ -119,16 +119,34 @@ else
 fi
 
 # 7 ── checksum (fetches the fresh asset; verifies sha512sums landed)
+# The wrapper is submit-and-return (systemd-run, no --pipe): poll for the
+# sha512 line actually changing, never trust the wrapper exit (nura rule:
+# judge completion by artifacts on disk).
+OSUM=$(awk '/^sha512sums=/{f=1;next} f&&/^[^ ]/{f=0} f' "$APKBUILD" | head -1)
 "$WRAPPER" checksum "$PKGNAME"
-grep -q "^sha512sums=" "$APKBUILD" || die "checksum did not write sha512sums"
-NSUM=$(awk '/^sha512sums=/{f=1;next} f&&/^[^ ]/{f=0} f' "$APKBUILD" | wc -l)
-say "sha512sums entries: $NSUM"
+for i in $(seq 1 60); do
+	NSUM=$(awk '/^sha512sums=/{f=1;next} f&&/^[^ ]/{f=0} f' "$APKBUILD" | head -1)
+	[ -n "$NSUM" ] && [ "$NSUM" != "$OSUM" ] && break
+	pgrep -f 'pmbootstrap.py.*checksum' >/dev/null 2>&1 || sleep 1
+	sleep 4
+done
+[ -n "$NSUM" ] && [ "$NSUM" != "$OSUM" ] \
+	|| die "checksum did not update sha512sums (asset fetch failed?)"
+say "sha512sums updated: ${NSUM%% *}"
 
-# 8 ── build
+# 8 ── build (same discipline: poll the apk landing, not the wrapper exit)
 if [ "$BUILD" = 1 ]; then
+	MARKER=$(mktemp)
 	"$WRAPPER" build "$PKGNAME" --force
 	APK="$APK_DIR/$PKGNAME-$PKGVER-r$NREL.apk"
-	[ -f "$APK" ] || die "apk did not land: $APK"
+	for i in $(seq 1 200); do
+		[ -f "$APK" ] && [ "$APK" -nt "$MARKER" ] && break
+		pgrep -f 'pmbootstrap.py.*build' >/dev/null 2>&1 || 			pgrep -f 'abuild' >/dev/null 2>&1 || sleep 1
+		sleep 5
+	done
+	[ -f "$APK" ] && [ "$APK" -nt "$MARKER" ] \
+		|| die "apk did not land: $APK (check: pmbootstrap log)"
+	rm -f "$MARKER"
 	say "apk on disk: $APK"
 fi
 

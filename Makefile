@@ -1,20 +1,47 @@
-# ringlight — status LED ring effects for Meizu 20 (dual SY7808)
-# modular: one effect = src/eff_<name>.c + one line in src/effects.c
+# meizu20-tools dev build — mirrors the APKBUILD's build() (pmaports fork)
+# ringlight: modular LED engine, one effect = src/eff_<name>.c + one line in
+# src/effects.c (dependency-free). ringlight-sensor must NOT glob in (links
+# glib/libssc). GUI: Qt6 Quick/Qml + DBus + libssc (raw mag+accel compass)
+# + the svqmi QRTR side-channel (plain C, no libqmi: its typed API can't
+# express the 48-bit stock event mask — see gui/svqmi.h).
 CC ?= gcc
+CXX ?= g++
 CFLAGS ?= -O2 -Wall
+CXXFLAGS ?= -O2 -Wall
 PREFIX ?= /usr/local
+QT_MOC ?= /usr/lib/qt6/libexec/moc
 
 BIN := ringlight
 SRC := $(wildcard src/*.c)
 HDR := src/core.h src/effects.h
 
+GUI_BIN := ringlight-gui
+GUI_SRC := gui/main.cpp gui/svqmi.c
+GUI_QT := $(shell pkg-config --cflags --libs Qt6Quick Qt6Qml Qt6DBus 2>/dev/null)
+GUI_LIBS := $(shell pkg-config --cflags --libs libssc 2>/dev/null)
+
+SENSOR_BIN := ringlight-sensor
+GUARD_BIN := prox-guard
+
+all: $(BIN) $(GUARD_BIN)
+
 $(BIN): $(SRC) $(HDR)
 	$(CC) $(CFLAGS) -o $@ $(SRC)
+
+$(GUARD_BIN): prox-guard.c
+	$(CC) $(CFLAGS) -o $@ prox-guard.c $$(pkg-config --cflags --libs gio-2.0)
+
+$(SENSOR_BIN): src/ringlight-sensor.c
+	$(CC) $(CFLAGS) -o $@ src/ringlight-sensor.c $$(pkg-config --cflags --libs libssc) -lm
+
+gui: $(GUI_SRC)
+	$(QT_MOC) gui/main.cpp -o main.moc
+	$(CXX) $(CXXFLAGS) -I. $(GUI_SRC) -o $(GUI_BIN) $(GUI_QT) $(GUI_LIBS)
 
 install: $(BIN)
 	install -Dm755 $(BIN) $(DESTDIR)$(PREFIX)/bin/$(BIN)
 
 clean:
-	rm -f $(BIN)
+	rm -f $(BIN) $(GUARD_BIN) $(SENSOR_BIN) $(GUI_BIN) main.moc
 
-.PHONY: install clean
+.PHONY: all install clean gui

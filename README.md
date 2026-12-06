@@ -14,7 +14,7 @@ from GitHub Releases.
 | Path | What |
 |---|---|
 | `src/` | Modular C LED-ring engine (`ringlight`): one effect = `src/eff_<name>.c` + one line in `src/effects.c`. Dual SY7808 ring flash, 6 lamps, per-lamp on/off + current control. |
-| `gui/` | `ringlight-gui` (Qt6/Kirigami toolbox): light show, GNSS/compass page (GPS switch via ModemManager `Location.Setup`, NMEA position with WGS-84/GCJ-02, tilt-compensated compass + bubble levels via libssc), network page. |
+| `gui/` | `ringlight-gui` (Qt6/Kirigami toolbox): light show, GNSS/compass page (GPS switch via ModemManager `Location.Setup`, NMEA position with WGS-84/GCJ-02, tilt-compensated compass + bubble levels via libssc), network page. `gui/svqmi.c` = plain-C raw AF_QIPCRTR QMI LOC side-channel feeding the per-constellation (BeiDou/GLONASS/Galileo/GPS) satellite row — libqmi's typed API can't express the 48-bit stock event mask that opens the SV-info gate, so we speak QRTR/QMI by hand; `gui/svqmi-test.c` = headless protocol harness for it (not packaged). |
 | `prox-guard.c` | Pocket guard: claims the proximity sensor (iio-sensor-proxy / SSC), blanks the panel with `kscreen-doctor --dpms off` while near. systemd user unit + preset. |
 | `ringlight-sensor.c` | Shake trigger daemon (libssc accel → restart the live-show unit). |
 | `led-helper` | Root helper (pkexec + one polkit action) to arm/kill boot LED effects. |
