@@ -62,6 +62,10 @@ void svqmi_drain(int fd);
 /* Best-effort LOC STOP then close. */
 void svqmi_stop(int fd);
 
+/* Override the REG_EVENTS mask (default = stock full 48-bit mask). For
+ * headless mask-matrix experiments; the GUI keeps the stock value. */
+void svqmi_set_mask(unsigned long long mask);
+
 #ifdef __cplusplus
 }
 #endif

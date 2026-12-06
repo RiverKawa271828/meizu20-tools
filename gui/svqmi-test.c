@@ -9,6 +9,7 @@
 #include "svqmi.h" /* same-dir sibling (repo gui/ and flat staging alike) */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
 
@@ -32,6 +33,9 @@ static void on_log(void *ud, const char *line)
 int main(int argc, char **argv)
 {
 	const char *name = argc > 1 ? argv[1] : "NURA";
+	/* optional mask override, hex: svqmi-test <name> <mask-hex> */
+	if (argc > 2)
+		svqmi_set_mask(strtoull(argv[2], NULL, 16));
 	int fd = svqmi_open(name, on_report, NULL, on_log, NULL);
 	if (fd < 0) {
 		printf("open failed: %d\n", fd);

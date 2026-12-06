@@ -43,6 +43,14 @@
  * 32 bits are the classic registration flags; the 0x71220 family in the
  * upper word carries the SV-info gate libqmi's 32-bit enum can't name. */
 #define STOCK_MASK 0x00071220E060A24BULL
+/* registration mask, settable for headless mask-matrix experiments
+ * (svqmi_set_mask; the GUI keeps the stock full mask) */
+static unsigned long long svqmi_mask = STOCK_MASK;
+
+void svqmi_set_mask(unsigned long long mask)
+{
+	svqmi_mask = mask;
+}
 
 /* one SV list element, 28 bytes packed:
  * [u32 valid][u32 system][u16 id][u8 health][u32 status][u8 navdata]
@@ -178,7 +186,7 @@ static void pipeline_requests(struct svqmi *c)
 	unsigned n, off;
 
 	/* REG_EVENTS: mask (u64!) + client string id + client type AFW */
-	n = put_tlv_u64(t, TLV_MASK, STOCK_MASK);
+	n = put_tlv_u64(t, TLV_MASK, svqmi_mask);
 	off = n;
 	n += put_tlv(t + off, TLV_CLIENT_STRING, (const uint8_t *)c->name,
 		     strlen(c->name));
@@ -199,7 +207,7 @@ static void pipeline_requests(struct svqmi *c)
 	send_svc(c, b, build_req(b, c, MSG_START, t, n));
 
 	slog(c, "requests pipelined (REG/OPMODE/START, mask %012llx)",
-	     (unsigned long long)STOCK_MASK);
+	     svqmi_mask);
 }
 
 static void handle_ctrl(struct svqmi *c, const uint8_t *b, unsigned len)
@@ -270,6 +278,73 @@ static void handle_qmi(struct svqmi *c, const uint8_t *b, unsigned len)
 	if (7 + tlv_len > len)
 		return;
 	(void)txn;
+	if (flags == 0x04 && msg != MSG_SV_INFO) {
+		/* unknown indication: walk TLVs so the log identifies the
+		 * payload structure (vendor SV carrier hunt, 2026-12-06) */
+		static int blk_dumped = 0;
+		const uint8_t *t = b + 7;
+		unsigned left = tlv_len;
+		const uint8_t *big = NULL;
+		unsigned big_len = 0;
+		unsigned big_type = 0;
+		for (int i = 0; i < 32 && left >= 3; i++) {
+			unsigned tl = t[1] | t[2] << 8;
+			if (3 + tl > left)
+				break;
+			if (tl > big_len) {
+				big_len = tl;
+				big = t + 3;
+				big_type = t[0];
+			}
+			if (tl <= 12) {
+				char hx[27];
+				unsigned k;
+				for (k = 0; k < tl; k++)
+					sprintf(hx + 3 * k, "%02x ", t[3 + k]);
+				hx[3 * k] = 0;
+				slog(c, "ind 0x%x tlv 0x%x len %u: %s",
+				     msg, t[0], tl, hx);
+			} else {
+				slog(c, "ind 0x%x tlv 0x%x len %u", msg,
+				     t[0], tl);
+			}
+			if (t[0] == 0x1b && !blk_dumped) {
+				/* first per-SV block of the 0xe6 carrier,
+				 * raw: decode offline once */
+				char big[3 * 108 + 1];
+				unsigned n2 = 108;
+				if (3 + n2 > left)
+					n2 = left - 3;
+				for (unsigned k2 = 0; k2 < n2; k2++)
+					sprintf(big + 3 * k2, "%02x ", t[k2]);
+				big[3 * n2] = 0;
+				slog(c, "0xe6 blk0 %s", big);
+				blk_dumped = 1;
+			}
+			t += 3 + tl;
+			left -= 3 + tl;
+		}
+		if (big && big_len > 64) {
+			/* interior sample of the big TLV: header + a
+			 * suspected per-SV record boundary */
+			char hx[97];
+			unsigned k;
+			for (k = 0; k < 32; k++)
+				sprintf(hx + 3 * k, "%02x ", big[k]);
+			hx[3 * 32] = 0;
+			slog(c, "ind 0x%x tlv 0x%x[%u] head %s", msg,
+			     big_type, big_len, hx);
+			/* stride probe: bytes at the first 28B marks */
+			for (unsigned off = 0;
+			     off + 28 <= big_len && off < 3 * 28; off += 28) {
+				for (k = 0; k < 8; k++)
+					sprintf(hx + 3 * k, "%02x ",
+						big[off + k]);
+				hx[3 * 8] = 0;
+				slog(c, "  +%u %s", off, hx);
+			}
+		}
+	}
 	if (flags == 0x04 && msg == MSG_SV_INFO) {
 		/* find TLV SV_LIST */
 		const uint8_t *t = b + 7;
