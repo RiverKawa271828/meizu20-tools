@@ -364,13 +364,12 @@ int svqmi_open(const char *client_name, svqmi_report_fn report, void *ud,
 			0);
 	if (fd < 0)
 		return -errno;
-	struct sockaddr_qrtr me = { .sq_family = AF_QIPCRTR, .sq_node = 0,
-				    .sq_port = 0 };
-	if (bind(fd, (struct sockaddr *)&me, sizeof(me)) < 0) {
-		int e = errno;
-		close(fd);
-		return -e;
-	}
+	/* No explicit bind: the kernel seeds us.sq_node = qrtr_local_nid at
+	 * socket creation and qrtr_bind() rejects any other node, so
+	 * bind{0,0} is a guaranteed -EINVAL (device-measured 2026-12-06;
+	 * upstream shape since qrtr's nameservice moved in-kernel). The
+	 * first sendto() autobinds us to {local_nid, ephemeral port},
+	 * which is exactly what we want. */
 
 	memset(c, 0, sizeof(*c));
 	c->fd = fd;
