@@ -94,11 +94,13 @@ git push origin "$TAG"
 
 # 5 ── deterministic tarball + GitHub release (published, not draft)
 git archive --format=tar.gz --prefix="${TB%.tar.gz}/" "$TAG" -o "$TB"
-NARG=""
-[ -n "$NOTES" ] && NARG="--notes=$NOTES"
-# shellcheck disable=SC2086
-gh release create "$TAG" "$TB" --title "$TAG" $NARG \
-	|| die "gh release create failed (tag already released? rerun manually)"
+if [ -n "$NOTES" ]; then
+	gh release create "$TAG" "$TB" --title "$TAG" --notes="$NOTES" \
+		|| die "gh release create failed (tag already released? rerun manually)"
+else
+	gh release create "$TAG" "$TB" --title "$TAG" \
+		|| die "gh release create failed (tag already released? rerun manually)"
+fi
 rm -f "$TB"
 
 # 6 ── APKBUILD bump (anchored edits; skip on bootstrap pin)
