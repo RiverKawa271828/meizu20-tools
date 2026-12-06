@@ -69,8 +69,8 @@ fi
 SHA=$(git rev-parse --short HEAD)
 
 # 2 ── read identity from the APKBUILD
-PKGNAME=$(sed -n 's/^pkgname="\([^"]*\)"$/\1/p' "$APKBUILD")
-PKGVER=$(sed -n 's/^pkgver="\([^"]*\)"$/\1/p' "$APKBUILD")
+PKGNAME=$(sed -n 's/^pkgname="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$APKBUILD" | head -1)
+PKGVER=$(sed -n 's/^pkgver="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$APKBUILD" | head -1)
 CURL=$(sed -n 's/^pkgrel=\([0-9][0-9]*\)$/\1/p' "$APKBUILD")
 [ -n "$PKGNAME" ] && [ -n "$PKGVER" ] && [ -n "$CURL" ] \
 	|| die "cannot read pkgname/pkgver/pkgrel from $APKBUILD"
