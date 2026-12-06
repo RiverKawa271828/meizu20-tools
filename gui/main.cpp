@@ -309,9 +309,11 @@ public:
 		if (m_poll)
 			m_poll->stop();
 		clearFix();
-		/* the page is the only GPS consumer: release the engine */
-		if (m_gpsOn)
-			applyGps(false);
+		/* r51: the engine follows the switch, not the page lifecycle —
+		 * the old applyGps(false) here forced a cold engine restart on
+		 * every page reopen (minutes of empty sky-wait at a marginal
+		 * window: "the page almost never shows data", measured
+		 * 2026-12-07). Turning GPS off is the switch's job. */
 	}
 	Q_INVOKABLE void setGps(bool on) {
 		m_gpsOn = on;
@@ -394,6 +396,19 @@ private:
 			setNotice(tr("GPS switch failed: %1").arg(r.errorMessage()));
 			return;
 		}
+		if (on) {
+			/* r51 anti-recurrence pin: MM's GPS refresh once sat at
+			 * 30 s against this page's 12 s staleness window — the
+			 * fix "flashed and vanished" in 12/18 s cycles until a
+			 * reboot reset it (measured 2026-12-07: healthy cadence
+			 * is 5 s). Pin the rate every switch-on; best-effort,
+			 * engines without the method just error silently. */
+			QDBusMessage rr = loc.call(
+				QStringLiteral("SetGpsRefreshRate"), 5u);
+			if (rr.type() == QDBusMessage::ErrorMessage)
+				qWarning() << "gnss: SetGpsRefreshRate:"
+					   << rr.errorMessage();
+		}
 		setNotice(on ? tr("GPS on — a fix needs a view of the sky")
 			     : tr("GPS off (cell-id location untouched)"));
 	}
@@ -408,11 +423,8 @@ private:
 		}
 		if (m_modemPath.isEmpty())
 			m_modemPath = modemPath();
-		if (m_nmeaPending || m_modemPath.isEmpty()) {
-			qInfo() << "gnss-dbg: poll skip pending" << m_nmeaPending
-				<< "modemPath" << m_modemPath;
+		if (m_nmeaPending || m_modemPath.isEmpty())
 			return;
-		}
 		/* MM keeps the LAST NMEA in the property even after the engine
 		 * stops producing (e.g. the last outdoor fix), so a fix only
 		 * counts while the sentence is still changing: every live GGA
@@ -467,9 +479,6 @@ private:
 		}
 	const bool fresh = !nmea.isEmpty() && (now - m_lastNmeaChangeMs) < 12000;
 	const NmeaFix fix = fresh ? parse_nmea(nmea) : NmeaFix();
-	qInfo() << "gnss-dbg: poll nmea_len" << nmea.size() << "fresh" << fresh
-		<< "valid" << fix.valid << "age_ms"
-		<< (now - m_lastNmeaChangeMs);
 	if (!fix.valid) {
 		clearFix();
 		return;
