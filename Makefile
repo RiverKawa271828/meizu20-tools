@@ -21,15 +21,11 @@ GUI_QT := $(shell pkg-config --cflags --libs Qt6Quick Qt6Qml Qt6DBus 2>/dev/null
 GUI_LIBS := $(shell pkg-config --cflags --libs libssc 2>/dev/null)
 
 SENSOR_BIN := ringlight-sensor
-GUARD_BIN := prox-guard
 
-all: $(BIN) $(GUARD_BIN)
+all: $(BIN)
 
 $(BIN): $(SRC) $(HDR)
 	$(CC) $(CFLAGS) -o $@ $(SRC)
-
-$(GUARD_BIN): prox-guard.c
-	$(CC) $(CFLAGS) -o $@ prox-guard.c $$(pkg-config --cflags --libs gio-2.0)
 
 $(SENSOR_BIN): src/ringlight-sensor.c
 	$(CC) $(CFLAGS) -o $@ src/ringlight-sensor.c $$(pkg-config --cflags --libs libssc) -lm
@@ -42,6 +38,6 @@ install: $(BIN)
 	install -Dm755 $(BIN) $(DESTDIR)$(PREFIX)/bin/$(BIN)
 
 clean:
-	rm -f $(BIN) $(GUARD_BIN) $(SENSOR_BIN) $(GUI_BIN) main.moc
+	rm -f $(BIN) $(SENSOR_BIN) $(GUI_BIN) main.moc
 
 .PHONY: all install clean gui

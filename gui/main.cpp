@@ -56,6 +56,7 @@ extern "C" {
 #include <QDBusVariant>
 #include <QDir>
 #include <QFile>
+#include <QUrl>
 #include <QProcess>
 #include <QDateTime>
 #include <QRegularExpression>
@@ -94,6 +95,8 @@ class RingCtl : public QObject {
 	Q_OBJECT
 	Q_PROPERTY(QString bootMode MEMBER m_bootMode NOTIFY bootModeChanged)
 	Q_PROPERTY(bool sensorOn MEMBER m_sensorOn NOTIFY sensorOnChanged)
+	Q_PROPERTY(bool busy MEMBER m_pending NOTIFY busyChanged)
+	Q_PROPERTY(QString statusError MEMBER m_statusError NOTIFY statusErrorChanged)
 public:
 	using QObject::QObject;
 	QString bootMode() const { return m_bootMode; }
@@ -125,6 +128,7 @@ public:
 		m_bootMode = (state == QStringLiteral("enabled"))
 			? currentMode() : QStringLiteral("off");
 		m_sensorOn = readSensor();
+		setStatusError(QString());
 		emit bootModeChanged();
 		emit sensorOnChanged();
 	}
@@ -168,26 +172,55 @@ public:
 signals:
 	void bootModeChanged();
 	void sensorOnChanged();
+	void busyChanged();
+	void statusErrorChanged();
 
 private:
+	void setStatusError(const QString &err) {
+		if (m_statusError == err)
+			return;
+		m_statusError = err;
+		emit statusErrorChanged();
+	}
 	void run_helper(const QStringList &args, const std::function<void()> &onOk) {
 		if (m_pending) /* one dialog at a time */
 			return;
 		m_pending = true;
+		emit busyChanged();
+		setStatusError(QString());
 		auto *p = new QProcess(this);
+		connect(p, &QProcess::errorOccurred, this,
+			[this, p](QProcess::ProcessError) {
+				if (!m_pending)
+					return;
+				m_pending = false;
+				emit busyChanged();
+				setStatusError(tr("Failed to run pkexec: %1").arg(p->errorString()));
+				p->deleteLater();
+			});
 		connect(p, &QProcess::finished, this,
 			[this, p, onOk](int rc, QProcess::ExitStatus st) {
 				m_pending = false;
+				emit busyChanged();
+				const QString errText =
+					QString::fromUtf8(p->readAllStandardError()).trimmed();
 				p->deleteLater();
-				/* cancel / auth failure leaves the UI untouched */
-				if (st == QProcess::NormalExit && rc == 0)
+				/* cancel / auth failure leaves the UI untouched; rc=126 is
+				 * pkexec's explicit user-dismissal code (not an error). */
+				if (st == QProcess::NormalExit && rc == 0) {
 					onOk();
+				} else if (st != QProcess::NormalExit || rc != 126) {
+					setStatusError(errText.isEmpty()
+						? tr("Helper failed (exit %1)").arg(rc)
+						: errText.section(QLatin1Char('\n'), 0, 0));
+				}
 			});
 		p->start(QStringLiteral("pkexec"), QStringList() << HELPER << args);
 	}
 	bool m_pending = false;
 	QString m_bootMode = QStringLiteral("off");
 	bool m_sensorOn = false;
+	QString m_statusError;
 };
 
 /* ---------------------------------------------------------------------- */
@@ -280,6 +313,10 @@ class GnssCtl : public QObject {
 	Q_PROPERTY(bool svReady MEMBER m_svReady NOTIFY svChanged)
 public:
 	using QObject::QObject;
+	~GnssCtl() override {
+		stopCompass();
+		svStop();
+	}
 	/* called once from main(): load the persisted switch (default on) */
 	void load_pref() {
 		QSettings s;
@@ -928,7 +965,7 @@ public:
 				  const QString an = a.toMap().value(QStringLiteral("name")).toString();
 				  const QString bn = b.toMap().value(QStringLiteral("name")).toString();
 				  auto rank = [](const QString &n) {
-					  if (n.startsWith(QStringLiteral("wlan"))) return 0;
+					  if (n.startsWith(QStringLiteral("wl"))) return 0;
 					  if (n.startsWith(QStringLiteral("usb"))) return 1;
 					  if (n.startsWith(QStringLiteral("qmapmux"))
 					      || n.startsWith(QStringLiteral("rmnet"))
@@ -980,8 +1017,7 @@ int main(int argc, char **argv) {
 	QGuiApplication app(argc, argv);
 	/* Headless diagnostic for the Network page: prints exactly what NetCtl
 	 * would hand to QML (interfaces + route + DNS) and exits. */
-	if (argc > 1 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--dump-net")) {
-		auto timed = [](const QStringList &args) {
+	if (argc > 1 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--dump-net")) {		auto timed = [](const QStringList &args) {
 			QElapsedTimer et; et.start();
 			QProcess p; p.start(QStringLiteral("ip"), args);
 			const bool ok = p.waitForFinished(5000);
@@ -1012,6 +1048,45 @@ int main(int argc, char **argv) {
 	}
 	QCoreApplication::setOrganizationName(QStringLiteral("meizu20"));
 	QCoreApplication::setApplicationName(QStringLiteral("meizu20-tools"));
+	QGuiApplication::setDesktopFileName(QStringLiteral("meizu20-tools"));
+
+	/* Dual-frontend QML resolution:
+	 *  - Single-frontend packages (Plasma or Marathon) install their chosen
+	 *    QML tree directly into /usr/share/ringlight/Main.qml.
+	 *  - Side-by-side or dev runs can install both under kirigami/ and
+	 *    marathon/, selected automatically via XDG_CURRENT_DESKTOP or
+	 *    explicitly with --ui <kirigami|marathon> / --qml <path>. */
+	QString qmlPath;
+	QString uiArg;
+	for (int i = 1; i < argc; ++i) {
+		const QString a = QString::fromLocal8Bit(argv[i]);
+		if (a == QStringLiteral("--qml") && i + 1 < argc) {
+			qmlPath = QString::fromLocal8Bit(argv[++i]);
+		} else if (a == QStringLiteral("--ui") && i + 1 < argc) {
+			uiArg = QString::fromLocal8Bit(argv[++i]).toLower();
+		}
+	}
+	if (qmlPath.isEmpty()) {
+		const QString base = QStringLiteral("/usr/share/ringlight");
+		const QString marathonQml = base + QStringLiteral("/marathon/Main.qml");
+		const QString kirigamiQml = base + QStringLiteral("/kirigami/Main.qml");
+		const QString defaultQml = base + QStringLiteral("/Main.qml");
+		const bool isMarathon = qEnvironmentVariable("XDG_CURRENT_DESKTOP")
+			.contains(QStringLiteral("marathon"), Qt::CaseInsensitive);
+		if (uiArg == QStringLiteral("marathon") && QFile::exists(marathonQml))
+			qmlPath = marathonQml;
+		else if (uiArg == QStringLiteral("kirigami") && QFile::exists(kirigamiQml))
+			qmlPath = kirigamiQml;
+		else if (isMarathon && QFile::exists(marathonQml))
+			qmlPath = marathonQml;
+		else if (QFile::exists(defaultQml))
+			qmlPath = defaultQml;
+		else if (QFile::exists(marathonQml))
+			qmlPath = marathonQml;
+		else
+			qmlPath = defaultQml;
+	}
+
 	QQmlApplicationEngine engine;
 	RingCtl ctl;
 	GnssCtl gnss;
@@ -1021,7 +1096,7 @@ int main(int argc, char **argv) {
 	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
 	engine.rootContext()->setContextProperty(QStringLiteral("gnssctl"), &gnss);
 	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
-	engine.load(QStringLiteral("/usr/share/ringlight/Main.qml"));
+	engine.load(QUrl::fromLocalFile(qmlPath));
 	if (engine.rootObjects().isEmpty())
 		return 1;
 	return app.exec();

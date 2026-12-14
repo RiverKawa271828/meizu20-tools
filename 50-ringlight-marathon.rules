@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Marathon OS polkit rules for Meizu20-Tools.
+ *
+ * Marathon Shell ships no polkit AuthenticationAgent (its own actions use
+ * allow_active=yes / subject.user rules) and a restarted greetd session may
+ * not count as active to polkit (same pattern as 50-marathon-power.rules and
+ * 50-marathon-deckard.rules).
+ *
+ * Scope is kept tight:
+ *  - org.meizu20.tools.led-control (pkexec /usr/lib/ringlight/led-helper):
+ *    armed/disarmed from the GUI after an in-app confirmation dialog.
+ *  - ringlight-boot.service manage-units: transient 10 s preview tap.
+ *  - org.freedesktop.ModemManager1.Location: GPS switch even after a greetd
+ *    restart where subject.active drops.
+ *  - ringlight-live.service from ringlight-sensor.service: shake trigger.
+ */
+polkit.addRule(function(action, subject) {
+	if (subject.user == "user" &&
+	    action.id == "org.meizu20.tools.led-control") {
+		return polkit.Result.YES;
+	}
+	if (subject.user == "user" &&
+	    action.id == "org.freedesktop.systemd1.manage-units" &&
+	    action.lookup("unit") == "ringlight-boot.service") {
+		return polkit.Result.YES;
+	}
+	if (subject.user == "user" &&
+	    action.id == "org.freedesktop.ModemManager1.Location") {
+		return polkit.Result.YES;
+	}
+});
+
+polkit.addRule(function(action, subject) {
+	if (action.id == "org.freedesktop.systemd1.manage-units" &&
+	    subject.systemUnitName == "ringlight-sensor.service" &&
+	    action.lookup("unit") == "ringlight-live.service") {
+		return polkit.Result.YES;
+	}
+});

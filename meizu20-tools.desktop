@@ -2,8 +2,10 @@
 Type=Application
 Name=Meizu20-Tools
 GenericName=Meizu 20 toolbox
-Comment=Meizu 20 utilities: LED ring effects and more
+Comment=Meizu 20 utilities: LED ring effects, GNSS & compass, network
 Exec=/usr/bin/ringlight-gui
-Icon=phone
+Icon=meizu20-tools
 Terminal=false
 Categories=Utility;Settings;
+X-Purism-FormFactor=Workstation;Mobile;
+X-KDE-FormFactors=handset;tablet;desktop;

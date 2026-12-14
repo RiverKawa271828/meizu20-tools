@@ -17,7 +17,7 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ringlight/led-helper</annotate>
-    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</allow_gui>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
 
 </policyconfig>

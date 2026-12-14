@@ -37,6 +37,14 @@ FormCard.FormCardPage {
 			: qsTr("Armed: %1 — boot show + shake target").arg(ringctl.bootMode)
 	}
 
+	Kirigami.InlineMessage {
+		Layout.fillWidth: true
+		Layout.bottomMargin: Kirigami.Units.largeSpacing
+		visible: ringctl.statusError !== ""
+		type: Kirigami.MessageType.Error
+		text: ringctl.statusError
+	}
+
 	FormCard.FormHeader { title: qsTr("Modes") }
 
 	FormCard.FormCard {
