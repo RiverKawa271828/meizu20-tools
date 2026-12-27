@@ -55,6 +55,13 @@ Kirigami.ApplicationWindow {
 				onClicked: applicationWindow().pageStack.push(
 					Qt.resolvedUrl("NfcPage.qml"))
 			}
+			FormCard.FormButtonDelegate {
+				text: qsTr("Infrared")
+				description: qsTr("Send a Morse code message")
+				icon.name: "network-wireless"
+				onClicked: applicationWindow().pageStack.push(
+					Qt.resolvedUrl("InfraredPage.qml"))
+			}
 		}
 	}
 

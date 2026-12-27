@@ -942,6 +942,95 @@ private:
 	QTimer *m_timer = nullptr;
 };
 
+#include "morse.h"
+#include <linux/lirc.h>
+#include <sys/ioctl.h>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+class InfraredCtl : public QObject {
+	Q_OBJECT
+	Q_PROPERTY(bool sending READ sending NOTIFY changed)
+	Q_PROPERTY(QString status READ status NOTIFY changed)
+	Q_PROPERTY(int progress READ progress NOTIFY changed)
+public:
+	InfraredCtl() {
+		timer.setTimerType(Qt::PreciseTimer);
+		timer.setSingleShot(true);
+		connect(&timer, &QTimer::timeout, this, &InfraredCtl::step);
+		connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
+			[this](Qt::ApplicationState state) {
+				if (state != Qt::ApplicationActive) stop();
+			});
+	}
+	~InfraredCtl() override { stop(); }
+	bool sending() const { return fd >= 0; }
+	QString status() const { return message; }
+	int progress() const { return percent; }
+	Q_INVOKABLE QString preview(const QString &input) const {
+		return QString::fromStdString(Morse::encode(input.toStdString()).preview);
+	}
+	Q_INVOKABLE void stop() {
+		if (sending()) finish(tr("Stopped"));
+	}
+	Q_INVOKABLE void send(const QString &input) {
+		if (sending()) return;
+		percent = 0;
+		units = Morse::encode(input.toStdString()).units;
+		if (units.empty() || input.size() > 64)
+			return finish(tr("Check the message."));
+		// Only open the onboard transmitter, even if a USB receiver is present.
+		fd = ::open("/dev/meizu-ir", O_WRONLY | O_CLOEXEC);
+		if (fd < 0)
+			return finish(errno == ENOENT ? tr("Infrared transmitter unavailable. Check the kernel and device rules.")
+				: tr("Cannot open transmitter: %1").arg(qt_error_string(errno)));
+		if (::flock(fd, LOCK_EX | LOCK_NB) < 0)
+			return finish(tr("Transmitter busy."));
+		unsigned int features = 0, hz = 38000;
+		if (::ioctl(fd, LIRC_GET_FEATURES, &features) < 0 ||
+		    !(features & LIRC_CAN_SEND_PULSE) ||
+		    ::ioctl(fd, LIRC_SET_SEND_CARRIER, &hz) < 0)
+			return finish(tr("38 kHz transmission unavailable."));
+		message = tr("Sending…");
+		clock.start();
+		step();
+	}
+signals:
+	void changed();
+private:
+	void finish(const QString &text) {
+		timer.stop();
+		if (fd >= 0) ::close(fd);
+		fd = -1;
+		message = text;
+		emit changed();
+	}
+	void step() {
+		// A 100 ms dot contains five 4 ms bursts. Schedule against monotonic
+		// time so a late wakeup never causes a train of catch-up writes.
+		const int ms = int(clock.elapsed());
+		const int total = int(units.size()) * 100;
+		if (ms >= total) {
+			percent = 100;
+			return finish(tr("Transmission complete"));
+		}
+		if (units[ms / 100] == '1') {
+			const unsigned int pulse = 4000;
+			if (::write(fd, &pulse, sizeof(pulse)) != sizeof(pulse))
+				return finish(tr("Transmission failed: %1").arg(qt_error_string(errno)));
+		}
+		percent = ms * 100 / total;
+		timer.start(qMax(10, (ms / 20 + 1) * 20 - int(clock.elapsed())));
+		emit changed();
+	}
+	QTimer timer;
+	QElapsedTimer clock;
+	std::string units;
+	QString message;
+	int fd = -1, percent = 0;
+};
+
 #include "nfcreader.h"
 
 class NfcCtl : public QObject {
@@ -1109,6 +1198,7 @@ int main(int argc, char **argv) {
 	}
 
 	NfcCtl nfc;
+	InfraredCtl infrared;
 	QQmlApplicationEngine engine;
 	RingCtl ctl;
 	GnssCtl gnss;
@@ -1119,6 +1209,7 @@ int main(int argc, char **argv) {
 	engine.rootContext()->setContextProperty(QStringLiteral("gnssctl"), &gnss);
 	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
 	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
+	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
 	engine.load(QUrl::fromLocalFile(qmlPath));
 	if (engine.rootObjects().isEmpty())
 		return 1;

@@ -33,6 +33,22 @@ The GUI needs Linux UAPI headers, Qt6 Quick/Qml/DBus, glib, libssc (+ moc from q
 full package build (three binaries + install layout) is the APKBUILD's
 job — see the pmaports fork (Plasma/Nura) and Marathon-Shell `packaging/packages/meizu20-tools/` (Marathon OS).
 
+## Infrared on Plasma Mobile
+
+Open **Infrared** and press **Send infrared** to try SOS. Edit the message
+using letters and digits, or enter Morse directly (`... --- ...`). In raw
+Morse, spaces separate letters and a slash separates words. Preview and
+transmission use the same encoding. Stop, leave the page or switch apps to
+cancel. There is no automatic repeat.
+
+The onboard LIRC transmitter needs the meizu-ir driver and the device
+package's active-seat rule for `/dev/meizu-ir`. A dot lasts 100 ms and a
+dash 300 ms. Each uses 4 ms bursts at 38 kHz every 20 ms. Gaps within a
+letter, between letters and between words are 1, 3 and 7 dots. Completion
+indicates that writes succeeded. Use an IR-sensitive camera to check light
+output. Run `c++ tests/morse.cpp -o /tmp/test-morse && /tmp/test-morse` for
+the encoder tests.
+
 ## NFC on Plasma Mobile
 
 Open NFC before tapping a card. The page listens for Linux NFC target events
