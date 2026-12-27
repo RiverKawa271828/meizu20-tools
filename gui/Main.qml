@@ -7,6 +7,7 @@
 // methods at QML-load time (r6: TypeError of null).
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 
@@ -27,7 +28,7 @@ Kirigami.ApplicationWindow {
 		FormCard.FormCard {
 			FormCard.FormButtonDelegate {
 				text: qsTr("Light Show")
-				description: ringctl.bootMode === "off"
+				description: !ringctl ? "" : ringctl.bootMode === "off"
 					? qsTr("Boot LED animation off")
 					: qsTr("Boot LED animation: %1").arg(ringctl.bootMode)
 				icon.name: "weather-clear"
@@ -47,6 +48,12 @@ Kirigami.ApplicationWindow {
 				icon.name: "network-wired"
 				onClicked: applicationWindow().pageStack.push(
 					Qt.resolvedUrl("NetworkPage.qml"))
+			}
+			// Keep the other tools usable on systems without the optional Plasma plugin.
+			Loader {
+				Layout.fillWidth: true
+				source: Qt.resolvedUrl("NfcSwitch.qml")
+				visible: status === Loader.Ready
 			}
 		}
 	}
