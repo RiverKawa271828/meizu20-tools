@@ -56,6 +56,13 @@ Kirigami.ApplicationWindow {
 					Qt.resolvedUrl("NfcPage.qml"))
 			}
 			FormCard.FormButtonDelegate {
+				text: qsTr("Fingerprints")
+				description: qsTr("Enroll a finger for screen unlock")
+				icon.name: "fingerprint"
+				onClicked: applicationWindow().pageStack.push(
+					Qt.resolvedUrl("FingerprintPage.qml"))
+			}
+			FormCard.FormButtonDelegate {
 				text: qsTr("Infrared")
 				description: qsTr("Send a Morse code message")
 				icon.name: "network-wireless"

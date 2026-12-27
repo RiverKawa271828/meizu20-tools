@@ -1,0 +1,121 @@
+#!/bin/sh
+# Adapted from Marathon-Shell tools/marathon-fingerprint, enrollment only.
+set -u
+
+die() {
+	echo "meizu20-fingerprint: $2" >&2
+	exit "$1"
+}
+
+uid=${PKEXEC_UID:-0}
+[ "$uid" -ge 1000 ] 2> /dev/null || die 2 "run through pkexec, as the phone's user"
+user=$(getent passwd "$uid" | cut -d: -f1)
+[ -n "$user" ] || die 1 "no user with uid $uid"
+
+finger() {
+	case $1 in
+	left-thumb | left-index-finger | left-middle-finger | left-ring-finger | left-little-finger) ;;
+	right-thumb | right-index-finger | right-middle-finger | right-ring-finger | right-little-finger) ;;
+	*) die 2 "unknown finger: $1" ;;
+	esac
+}
+
+# The fingerprint HAL owns the TA session behind fprintd's virtual
+# device. The helper runs as root through pkexec, so it can ask the
+# running supervisor to arm the matching sensor session: verify needs no
+# arming here (the HAL watches fprintd's VerifyStart), but enrollment
+# must open a TA enroll session before the page's first touch.
+hal=${MARATHON_FP_HAL:-/usr/bin/marathon-fp-hal}
+hal_conf=${MARATHON_FP_HAL_CONF:-/etc/marathon-fingerprint/hal.conf}
+
+# fprintd's tools translate what they print.
+export LC_ALL=C
+
+case ${1:-} in
+enroll)
+	[ $# = 2 ] || die 2 "usage: enroll FINGER"
+	finger "$2"
+	[ -x "$hal" ] && [ -f "$hal_conf" ] || die 1 "HAL unavailable"
+	current=$(fprintd-list "$user") || die 1 "cannot list fingerprints"
+	if printf '%s\n' "$current" | grep -F ": $2" >/dev/null; then
+		die 1 "finger already enrolled"
+	fi
+	# The device package marks readers whose HAL cannot authorize enrollment.
+	if grep -qx 'enrollment-disabled=true' /etc/marathon/fingerprint-sensor.conf 2>/dev/null; then
+		die 1 "trusted fingerprint enrollment authorization is unavailable"
+	fi
+	dir=$(mktemp -d) || die 1 "cannot make a temporary directory"
+	arm=
+	monitor=
+	cleanup() {
+		[ -z "$arm" ] || kill "$arm" 2> /dev/null
+		[ -z "$monitor" ] || kill "$monitor" 2> /dev/null
+		rm -rf "$dir"
+	}
+	trap cleanup EXIT
+	mkfifo "$dir/out" || die 1 "cannot make a pipe"
+	# Start the HAL enroll session first so it is already waiting when
+	# fprintd-enroll claims the virtual device: the HAL syncs the key
+	# table as soon as the listener appears, before fprintd's EnrollStart
+	# delete check. A cancelled page (closing this process) disconnects
+	# the client, which unwinds the TA session with 107.
+	if [ -x "$hal" ] && [ -f "$hal_conf" ]; then
+		mkfifo "$dir/arm" || die 1 "cannot make the sensor pipe"
+		# Open both ends until the reader starts, so the HAL can arm
+		# before fprintd claims the device even if the HAL exits early.
+		exec 6<> "$dir/arm"
+		"$hal" --config "$hal_conf" --arm-enroll "$user" 6>&- > "$dir/arm" 2>&1 &
+		arm=$!
+	fi
+	fprintd-enroll -f "$2" "$user" 6>&- > "$dir/out" 2>&1 &
+	enroll=$!
+	# Open the reader before watching stdin. If stdin is already closed,
+	# stopping the writer before it opens the FIFO would block the reader.
+	exec 4< "$dir/out"
+	# A failed arm leaves fprintd waiting indefinitely for synthetic scans.
+	# DONE precedes the final fprintd result, so allow that client to finish.
+	if [ -n "$arm" ]; then
+		{
+			cat > "$dir/arm.log"
+			if ! grep -q '^arm: DONE ' "$dir/arm.log"; then
+				cat "$dir/arm.log" >&2
+				kill "$enroll" 2>/dev/null
+			fi
+		} 4<&- < "$dir/arm" 6>&- &
+		monitor=$!
+		exec 6>&-
+	fi
+	# A background job reads /dev/null and ignores SIGINT: the watcher
+	# reads stdin by fd 3 and ends the enrolment with SIGTERM, on which
+	# fprintd sees its client go and stops.
+	exec 3<&0
+	{
+		while IFS= read -r unused; do :; done <&3
+		kill "$enroll"
+		[ -z "$arm" ] || kill "$arm" 2> /dev/null
+	} 4<&- > /dev/null 2>&1 &
+	watcher=$!
+	exec 3<&-
+	while IFS= read -r line; do
+		case $line in
+		"Enroll result: "*) echo "${line#Enroll result: }" ;;
+		*) echo "$line" >&2 ;;
+		esac
+	done <&4
+	exec 4<&-
+	wait "$enroll"
+	status=$?
+	if [ -n "$monitor" ]; then
+		kill "$monitor" 2>/dev/null
+		wait "$monitor" 2>/dev/null
+		monitor=
+	fi
+	kill "$watcher" 2> /dev/null
+	wait "$watcher" 2> /dev/null
+	[ -z "$arm" ] || kill "$arm" 2> /dev/null
+	[ "$status" = 0 ] || exit 1
+	;;
+*)
+	die 2 "usage: enroll FINGER"
+	;;
+esac

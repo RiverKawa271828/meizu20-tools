@@ -949,6 +949,79 @@ private:
 #include <fcntl.h>
 #include <unistd.h>
 
+class FingerprintCtl : public QObject {
+	Q_OBJECT
+public:
+	FingerprintCtl() {
+		connect(&proc, &QProcess::readyReadStandardOutput, this, &FingerprintCtl::readLines);
+		connect(&proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+			readLines();
+			bool ok = status == QProcess::NormalExit && code == 0;
+			if (listing)
+				emit listed(ok && deviceFound && !listFailed, fingers);
+			else
+				emit finished(ok && completed);
+		});
+		connect(&proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+			if (error != QProcess::FailedToStart) return;
+			if (listing) emit listed(false, {});
+			else emit finished(false);
+		});
+	}
+	~FingerprintCtl() override {
+		cancel();
+		if (proc.state() != QProcess::NotRunning) proc.waitForFinished(1500);
+	}
+	Q_INVOKABLE void refresh() {
+		if (proc.state() != QProcess::NotRunning) return;
+		listing = true;
+		deviceFound = false;
+		listFailed = false;
+		fingers.clear();
+		auto env = QProcessEnvironment::systemEnvironment();
+		env.insert("LC_ALL", "C");
+		proc.setProcessEnvironment(env);
+		proc.setProcessChannelMode(QProcess::MergedChannels);
+		proc.start("/usr/bin/fprintd-list", {qEnvironmentVariable("USER")});
+	}
+	Q_INVOKABLE void enroll(const QString &finger) {
+		if (proc.state() != QProcess::NotRunning) return;
+		listing = false;
+		completed = false;
+		proc.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
+		proc.setProcessChannelMode(QProcess::SeparateChannels);
+		proc.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-fingerprint", "enroll", finger});
+	}
+	Q_INVOKABLE void cancel() {
+		// EOF asks the Marathon helper to close both the TA and fprintd sessions.
+		if (!listing) proc.closeWriteChannel();
+	}
+signals:
+	void listed(bool ok, const QStringList &fingers);
+	void result(const QString &line);
+	void finished(bool success);
+private:
+	void readLines() {
+		while (proc.canReadLine()) {
+			const auto line = QString::fromUtf8(proc.readLine()).trimmed();
+			if (listing) {
+				if (line.startsWith("Using device ")) deviceFound = true;
+				if (line.contains("failed:")) listFailed = true;
+				if (line.startsWith("- #")) fingers << line.section(": ", -1);
+			} else {
+				if (line == "enroll-completed") completed = true;
+				emit result(line);
+			}
+		}
+	}
+	QProcess proc;
+	bool listing = true;
+	bool deviceFound = false;
+	bool listFailed = false;
+	bool completed = false;
+	QStringList fingers;
+};
+
 class InfraredCtl : public QObject {
 	Q_OBJECT
 	Q_PROPERTY(bool sending READ sending NOTIFY changed)
@@ -1199,6 +1272,7 @@ int main(int argc, char **argv) {
 
 	NfcCtl nfc;
 	InfraredCtl infrared;
+	FingerprintCtl fingerprint;
 	QQmlApplicationEngine engine;
 	RingCtl ctl;
 	GnssCtl gnss;
@@ -1210,6 +1284,7 @@ int main(int argc, char **argv) {
 	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
 	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
 	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
+	engine.rootContext()->setContextProperty(QStringLiteral("fingerprint"), &fingerprint);
 	engine.load(QUrl::fromLocalFile(qmlPath));
 	if (engine.rootObjects().isEmpty())
 		return 1;

@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Reapply after plasma-mobile replaces its shell. Skip unfamiliar layouts.
+set -eu
+screen=/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/LockScreen.qml
+[ -f "$screen" ] || exit 0
+grep -F 'id: meizuFingerprintRing' "$screen" >/dev/null && exit 0
+grep -F 'readonly property var lockScreenState: LockScreenState' "$screen" >/dev/null || exit 0
+grep -F 'flickable.openFactor' "$screen" >/dev/null || exit 0
+[ "$(tail -n 1 "$screen")" = '}' ] || exit 0
+tmp=$(mktemp "$screen.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+sed '$d' "$screen" > "$tmp"
+cat >> "$tmp" <<'QML'
+
+    Loader {
+        id: meizuFingerprintRing
+        anchors.fill: parent
+        z: 100
+        enabled: false
+        active: root.lockScreenState.isFingerprintSupported && root.height > root.width
+        visible: flickable.openFactor < 0.05 && !root.notificationsShown
+        source: "file:///usr/share/ringlight/LockFingerprint.qml"
+    }
+}
+QML
+chmod 644 "$tmp"
+mv "$tmp" "$screen"
