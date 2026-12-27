@@ -132,6 +132,17 @@ class Checks(unittest.TestCase):
         self.assertEqual(rows["hw.haptics"], "已识别")
         self.assertIsNone(rows["hw.wifi"])
 
+    def test_wifi_requires_driver_and_interface(self):
+        def wifi():
+            rows = {}
+            m["hardware"](lambda p: self.root / p.lstrip("/"), lambda *a: None,
+                          lambda key, name, want, got, *args: rows.update({key: got}))
+            return rows["hw.wifi"]
+        self.write("/sys/class/ieee80211/phy1/device/driver")
+        self.assertIsNone(wifi())
+        self.write("/sys/class/ieee80211/phy1/device/net/wlan0")
+        self.assertEqual(wifi(), "已识别")
+
     def test_timeout(self):
         with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 2)):
             self.assertIsNone(m["command"]("cmd"))

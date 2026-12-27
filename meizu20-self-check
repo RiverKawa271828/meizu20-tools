@@ -90,7 +90,8 @@ def hardware(path, run, add):
         ("storage", "UFS 存储", [drivers + "ufshcd-qcom/*.ufshc", "sys/block/sda"]),
         ("usb", "USB-C 控制器", ["sys/class/typec/port[0-9]", "sys/class/udc/*"]),
         ("thermal", "温度传感器", ["sys/class/thermal/thermal_zone*"]),
-        ("wifi", "Wi-Fi", ["sys/class/ieee80211/phy*"]),
+        ("wifi", "Wi-Fi 驱动与接口", ["sys/class/ieee80211/phy*/device/driver",
+                                   "sys/class/ieee80211/phy*/device/net/wl*"]),
         ("bluetooth", "蓝牙", ["sys/class/bluetooth/hci*"]),
         ("nfc", "NFC", ["sys/class/nfc/nfc*"]),
         ("ir", "红外发射器", ["dev/meizu-ir", "sys/class/rc/rc*"]),
@@ -145,7 +146,7 @@ def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False)
     build, versions = baseline(read(path(BASE)), marathon) if strict else ("Daily", {})
     rows = []
     group = 0
-    report = dict(schema=2, mode="install" if strict else "daily", build=build, rows=rows, run=str(uuid.uuid4()),
+    report = dict(schema=3, mode="install" if strict else "daily", build=build, rows=rows, run=str(uuid.uuid4()),
                   boot=read(path("/proc/sys/kernel/random/boot_id")), state="running",
                   date=time.strftime("%Y-%m-%d %H:%M:%S"))
 
@@ -228,7 +229,7 @@ def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False)
     fields = dict(s.split("=", 1) for s in (old or "").splitlines() if "=" in s)
     state = "not-found" if fields.get("LoadState") == "not-found" else fields.get("UnitFileState")
     known = ("disabled", "masked", "not-found", "enabled", "enabled-runtime")
-    add("legacy", "旧定位服务", "禁用或不存在", state if state in known else None,
+    add("legacy", "高通 GNSS 初始化服务 (modem-gnss)", "禁用或不存在", state if state in known else None,
         "核对 modem-gnss 配置", "pass" if state in known[:3] else "fail" if state in known else "unknown")
     group = 2
     prox = run("busctl", "--auto-start=no", "get-property", "net.hadess.SensorProxy",

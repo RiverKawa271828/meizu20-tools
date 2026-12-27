@@ -8,7 +8,7 @@ const english = {
     "安装数据库不可读或格式异常":"Cannot read the package database", "已安装":"Installed",
     "当前用户无法核实进程文件":"Permission required to compare files",
     "扬声器与听筒配置件数":"Speaker and receiver profiles", "无有效基线":"No valid baseline",
-    "旧定位服务":"Legacy GNSS service", "未找到":"Not found",
+    "高通 GNSS 初始化服务 (modem-gnss)":"Qualcomm GNSS setup (modem-gnss)", "Wi-Fi 驱动与接口":"Wi-Fi driver and interface", "未找到":"Not found",
     "未见记录或日志受限，不代表音频实测结果":"No accessible protection record. Audio still needs testing.",
     "本次启动音频保护记录":"Audio protection this boot", "查看系统失败单元":"Review failed units",
     "核对 libqmi 版本":"Check the libqmi version", "核对 modem-gnss 配置":"Check modem-gnss settings",

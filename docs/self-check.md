@@ -11,6 +11,9 @@
 
 Nura 使用 Kirigami 入口，Marathon 使用独立 Qt Quick 入口及单独的启动标志、包名、清单。两端各自打包，不互装 APK。清单位于 `/usr/share/ringlight/self-check.json`，版本变更时同步更新。用户单元 `meizu20-self-check.service` 和 `meizu20-install-check.service` 共享执行锁，在用户运行目录中分别原子写入同名 JSON。报告只在本次开机有效，复制摘要排除原始日志、启动参数和启动标识。
 
-Nura 仅在点按无法判定的 IIO 文件项时通过 polkit 请求单次授权。助手不接收参数，只比较 systemd 给出的传感器进程可执行文件和已安装文件的设备号及 inode，并复核 PID。拒绝或超时不改变判定。再次运行会重新检查，不继承授权结果。Marathon 当前没有认证代理，不安装该助手或免密规则。
+Nura 图形界面的装机验收在开始时通过 polkit 一次授权，固定助手以隔离模式运行只读检查器，输出由普通用户界面保存。取消或失败不会复用之前的通过结果。日常自检默认不提权，点按受限 IIO 项时可单独授权。IIO 助手不接收参数，只比较 systemd 给出的传感器进程可执行文件和已安装文件的设备号及 inode，并复核 PID。拒绝或超时不改变判定。再次运行会重新检查，不继承授权结果。Marathon 当前没有认证代理，不安装该助手或免密规则。
 
 运行 `python3 tests/self_check.py` 测试两种模式。Nura 开发安装用 `make install-self-check PREFIX=/usr` 配合新版 GUI、Main.qml 与对应装机清单。
+
+
+网络页面仅在前台可见时刷新。每次异步读取地址、链路与路由，整体超时 3 秒，未完成时不叠加查询。Wi-Fi 设备识别检查驱动及网络接口，未关联热点不会导致失败。高通 GNSS 初始化服务指 `modem-gnss.service`，本机由 ModemManager 提供定位，通用初始化服务应保持禁用。

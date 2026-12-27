@@ -86,6 +86,7 @@ Flickable {
         Line {
             color: page.faint
             text: !page.ready ? page.tr2("请重新打开工具箱以加载新版。", "Reopen the toolbox to load the update.")
+                : page.strict && selfCheck.canVerify ? page.tr2("开始时统一授权，核对装机清单和受限文件。", "Authorize once at the start to check the installation baseline and protected files.")
                 : page.strict ? page.tr2("严格比对随包提供的装机清单。", "Compare exact package versions against the installation baseline.")
                 : page.tr2("检查当前系统、依赖和硬件，不限定软件包版本。", "Check compatibility, services and hardware without pinning package versions.")
         }
@@ -100,8 +101,13 @@ Flickable {
             highlighted: true
             text: page.busy ? (selfCheck.authorizing ? page.tr2("等待授权…", "Waiting for authorization…")
                 : page.tr2("检查中 · ", "Checking · ") + page.rows.length)
+                : page.strict && page.ready && selfCheck.canVerify ? page.tr2("授权并验收", "Authorize and verify")
                 : page.rows.length ? page.tr2("重新检查", "Run again") : page.tr2("开始自检", "Start check")
             onClicked: { page.copied = false; selfCheck.start() }
+        }
+        Line {
+            visible: page.strict && page.ready && selfCheck.authorizationFailed && !page.busy
+            text: page.tr2("验收未完成。授权已取消或检查失败，请重试。", "Verification incomplete. Authorization was cancelled or the check failed. Try again.")
         }
         Line {
             visible: !page.busy && (page.rows.length > 0 || page.result.state === "error")
@@ -145,7 +151,7 @@ Flickable {
                         required property var modelData
                         property bool expanded: false
                         readonly property bool restricted: modelData.id === "exe" && modelData.status === "unknown"
-                        readonly property bool canVerify: restricted && page.ready && selfCheck.canVerify
+                        readonly property bool canVerify: restricted && !page.strict && page.ready && selfCheck.canVerify
                         Layout.fillWidth: true
                         enabled: !page.busy
                         text: page.labels[modelData.status] + " · " + page.word(modelData.name)

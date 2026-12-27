@@ -1283,7 +1283,9 @@ public:
 			}
 		});
 		connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-			finish(code == 0 && status == QProcess::NormalExit);
+			// CLI exit 1/2 mean a valid failed/incomplete report.
+			finish(status == QProcess::NormalExit &&
+			       (code == 0 || (installAuth && (code == 1 || code == 2))));
 		});
 		connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
 			if (error == QProcess::FailedToStart)
@@ -1310,6 +1312,17 @@ public:
 		previous = readReport().value("run").toString();
 		m_report.clear();
 		running = true;
+#ifndef MARATHON_TOOLBOX
+		installAuth = installation;
+#endif
+		if (installAuth) {
+			verifying = true;
+			QFile::remove(reportPath());
+			emit changed();
+			deadline.start(120000);
+			process.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-verify-install"});
+			return;
+		}
 		emit changed();
 		poll.start(300);
 		deadline.start(40000);
@@ -1342,10 +1355,14 @@ private:
 	}
 	QVariantMap readReport() const {
 		QFile file(reportPath());
+		if (!file.open(QIODevice::ReadOnly)) return {};
+		return parseReport(file.read(65536));
+	}
+	QVariantMap parseReport(const QByteArray &bytes) const {
 		QFile boot("/proc/sys/kernel/random/boot_id");
-		if (!file.open(QIODevice::ReadOnly) || !boot.open(QIODevice::ReadOnly)) return {};
-		auto data = QJsonDocument::fromJson(file.read(65536)).object();
-		if (data.value("schema").toInt() != 2
+		if (!boot.open(QIODevice::ReadOnly)) return {};
+		auto data = QJsonDocument::fromJson(bytes).object();
+		if (data.value("schema").toInt() != 3
 		    || data.value("mode").toString() != (installation ? "install" : "daily")
 		    || data.value("run").toString().isEmpty()
 		    || data.value("boot").toString() != QString::fromLatin1(boot.readAll().trimmed())) return {};
@@ -1378,6 +1395,9 @@ private:
 		}
 		current["rows"] = rows;
 		current["state"] = failed ? "fail" : unknown ? "unknown" : "pass";
+		storeReport(current);
+	}
+	void storeReport(const QVariantMap &current) {
 		QSaveFile file(reportPath());
 		const auto bytes = QJsonDocument::fromVariant(current).toJson(QJsonDocument::Compact);
 		if (file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
@@ -1388,6 +1408,20 @@ private:
 		emit changed();
 	}
 	void finish(bool ok) {
+		if (installAuth) {
+			deadline.stop();
+			running = verifying = installAuth = false;
+			const auto result = parseReport(process.readAllStandardOutput());
+			if (ok && result.value("run").toString() != previous
+			    && !result.value("rows").toList().isEmpty()
+			    && QStringList{"pass", "unknown", "fail"}.contains(result.value("state").toString())) {
+				storeReport(result);
+			} else {
+				authFailed = true;
+				emit changed();
+			}
+			return;
+		}
 		if (verifying) return finishVerification(ok);
 		poll.stop();
 		deadline.stop();
@@ -1405,7 +1439,7 @@ private:
 	QVariantMap m_report;
 	bool running = false;
 	bool installation = false;
-	bool verifying = false, authFailed = false;
+	bool verifying = false, authFailed = false, installAuth = false;
 };
 
 int main(int argc, char **argv) {

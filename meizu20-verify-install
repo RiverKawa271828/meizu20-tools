@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The only privileged installation operation is a fixed, read-only audit."""
+import os
+import sys
+
+if len(sys.argv) != 1 or os.geteuid() != 0:
+    sys.exit(3)
+os.chdir("/")
+os.execve("/usr/bin/python3",
+          ["python3", "-I", "/usr/bin/meizu20-self-check", "--install"],
+          {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "HOME": "/"})

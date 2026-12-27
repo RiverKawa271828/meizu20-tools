@@ -52,3 +52,4 @@ install-self-check:
 	install -Dm644 gui/SelfCheckPage.qml $(DESTDIR)$(PREFIX)/share/ringlight/SelfCheckPage.qml
 	install -Dm755 meizu20-check-iio $(DESTDIR)$(PREFIX)/libexec/meizu20-check-iio
 	install -Dm644 org.meizu20.tools.check-iio.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.meizu20.tools.check-iio.policy
+	install -Dm755 meizu20-verify-install $(DESTDIR)$(PREFIX)/libexec/meizu20-verify-install
