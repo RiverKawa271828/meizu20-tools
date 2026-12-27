@@ -244,7 +244,7 @@ struct NmeaFix {
 	double lon = 0.0;
 	double alt = 0.0;
 	double hdop = 0.0;
-	int sats = 0;
+	int sats = -1;
 };
 
 static double nmea_deg(const QString &val, const QString &hemi) {
@@ -277,7 +277,9 @@ static NmeaFix parse_nmea(const QString &nmea) {
 		fix.valid = true;
 		fix.lat = nmea_deg(f.at(2), f.at(3));
 		fix.lon = nmea_deg(f.at(4), f.at(5));
-		fix.sats = f.at(7).toInt();
+		bool haveCount = false;
+		const int count = f.at(7).toInt(&haveCount);
+		fix.sats = haveCount && count >= 0 && count <= 99 ? count : -1;
 		fix.hdop = f.at(8).toDouble();
 		fix.alt = f.at(9).toDouble();
 	}
@@ -306,7 +308,7 @@ class GnssCtl : public QObject {
 	Q_PROPERTY(double lat MEMBER m_lat NOTIFY posChanged)
 	Q_PROPERTY(double lon MEMBER m_lon NOTIFY posChanged)
 	Q_PROPERTY(double alt MEMBER m_alt NOTIFY posChanged)
-	Q_PROPERTY(double accuracy MEMBER m_accuracy NOTIFY posChanged)
+	Q_PROPERTY(double hdop MEMBER m_hdop NOTIFY posChanged)
 	Q_PROPERTY(int sats MEMBER m_sats NOTIFY posChanged)
 	Q_PROPERTY(QString updated MEMBER m_updated NOTIFY posChanged)
 	Q_PROPERTY(QString constellations MEMBER m_constellations NOTIFY svChanged)
@@ -386,8 +388,8 @@ private:
 		if (!m_fix && m_lat == 0.0 && m_lon == 0.0)
 			return;
 		m_fix = false;
-		m_lat = m_lon = m_alt = m_accuracy = 0.0;
-		m_sats = 0;
+		m_lat = m_lon = m_alt = m_hdop = 0.0;
+		m_sats = -1;
 		m_updated.clear();
 		emit posChanged();
 	}
@@ -524,9 +526,7 @@ private:
 		m_lat = fix.lat;
 		m_lon = fix.lon;
 		m_alt = fix.alt;
-		/* HDOP is dimensionless; ~5 m UERE is the usual L1 GPS figure, so
-		 * hdop*5 is a rough 1-sigma estimate, shown as "accuracy" */
-		m_accuracy = fix.hdop * 5.0;
+		m_hdop = fix.hdop;
 		m_sats = fix.sats;
 		m_updated = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
 		emit posChanged();
@@ -720,6 +720,7 @@ private:
 	}
 	void svStop() {
 		if (m_svNotifier) {
+			m_svNotifier->setEnabled(false);
 			m_svNotifier->deleteLater();
 			m_svNotifier = nullptr;
 		}
@@ -822,8 +823,8 @@ private:
 	double m_lat = 0.0;
 	double m_lon = 0.0;
 	double m_alt = 0.0;
-	double m_accuracy = 0.0;
-	int m_sats = 0;
+	double m_hdop = 0.0;
+	int m_sats = -1;
 	QString m_updated;
 	QString m_modemPath;
 	QString m_lastNmea;

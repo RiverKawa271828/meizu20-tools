@@ -12,6 +12,8 @@ import org.kde.kirigamiaddons.formcard as FormCard
 
 Kirigami.ApplicationWindow {
 	id: root
+	// Kirigami can keep the outgoing page alive during a transition.
+	property int gnssPages: 0
 	width: 400
 	height: 700
 	visible: true

@@ -30,10 +30,18 @@ FormCard.FormCardPage {
 	id: page
 	title: qsTr("GNSS & Compass")
 
-	// compass + position only while the page exists (pageOpened/pageClosed
-	// also assert/release the ModemManager GPS engine)
-	Component.onCompleted: gnssctl.pageOpened()
-	Component.onDestruction: gnssctl.pageClosed()
+	// All page instances share one controller. A late destruction of the
+	// previous page must not stop the new page's position timer.
+	property var ownerWindow: null
+	Component.onCompleted: {
+		ownerWindow = applicationWindow()
+		if (++ownerWindow.gnssPages === 1)
+			gnssctl.pageOpened()
+	}
+	Component.onDestruction: {
+		if (ownerWindow && --ownerWindow.gnssPages === 0)
+			gnssctl.pageClosed()
+	}
 
 	// ---- GCJ-02 (Mars coordinates) conversion --------------------------
 	// Standard open implementation on the Krasovsky 1940 ellipsoid. Only
@@ -202,7 +210,7 @@ FormCard.FormCardPage {
 		}
 		FormCard.FormTextDelegate {
 			text: qsTr("Satellites")
-			description: gnssctl.fix ? gnssctl.sats : "—"
+			description: gnssctl.fix && gnssctl.sats >= 0 ? String(gnssctl.sats) : "—"
 		}
 		FormCard.FormTextDelegate {
 			text: qsTr("Constellations")
@@ -216,9 +224,9 @@ FormCard.FormCardPage {
 				: qsTr("listening for satellite info…")
 		}
 		FormCard.FormTextDelegate {
-			text: qsTr("Accuracy")
-			description: gnssctl.fix && gnssctl.accuracy > 0
-				? "±" + Math.round(gnssctl.accuracy) + " m" : "—"
+			text: qsTr("HDOP")
+			description: gnssctl.fix && gnssctl.hdop > 0
+				? gnssctl.hdop.toFixed(2) : "—"
 		}
 		FormCard.FormTextDelegate {
 			text: qsTr("Updated")

@@ -352,7 +352,7 @@ Flickable {
 				}
 				KeyValueRow {
 					label: qsTr("Satellites")
-					value: gnssctl.fix ? String(gnssctl.sats) : "—"
+					value: gnssctl.fix && gnssctl.sats >= 0 ? String(gnssctl.sats) : "—"
 				}
 				KeyValueRow {
 					label: qsTr("Constellations")
@@ -361,9 +361,9 @@ Flickable {
 						: qsTr("listening for satellite info…")
 				}
 				KeyValueRow {
-					label: qsTr("Accuracy")
-					value: gnssctl.fix && gnssctl.accuracy > 0
-						? "±" + Math.round(gnssctl.accuracy) + " m" : "—"
+					label: qsTr("HDOP")
+					value: gnssctl.fix && gnssctl.hdop > 0
+						? gnssctl.hdop.toFixed(2) : "—"
 				}
 				KeyValueRow {
 					label: qsTr("Updated")
