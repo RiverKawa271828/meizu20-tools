@@ -3,7 +3,7 @@
  * Lamps 1/3/5 (chip B) and 2/4/6 (chip A) breathe 180 degrees out of phase.
  * Each 3-lamp group steps across 18 fine constant-current sub-steps
  * (level 1..7 = sub 3..21) along a quadratic gamma curve (u^2) using
- * sleep_hybrid() for near-zero CPU load. No PWM anywhere.
+ * monotonic frame timing. No PWM anywhere.
  */
 #include "core.h"
 #include "effects.h"
@@ -29,7 +29,7 @@ static void apply_groups(int sub_a, int sub_b) {
 static void run(void) {
 	const int floor_sub = 3;  /* 3 lamps at level 1 */
 	const int peak_sub = 21;  /* 3 lamps at level 7 (18 sub-steps per group) */
-	const int tick_ms = 20;   /* 50Hz smooth pacing via sleep_hybrid */
+	const int tick_ms = 20;   /* 50Hz smooth pacing */
 	const int N = 70;         /* 1400ms half-cycle -> 2800ms full cycle */
 
 	int tbl[N];
@@ -43,27 +43,30 @@ static void run(void) {
 
 	int cur_a = floor_sub, cur_b = peak_sub;
 	long long k = 0;
+	long long deadline = now_us();
 	while (!ringlight_should_stop()) {
-		long long p0 = now_us();
 		int idx = (int)(k % (2 * N));
 		cur_a = tbl[idx < N ? idx : 2 * N - 1 - idx];
 		int j = (idx + N) % (2 * N);
 		cur_b = tbl[j < N ? j : 2 * N - 1 - j];
 		apply_groups(cur_a, cur_b);
-		sleep_hybrid(p0 + tick_ms * 1000LL);
+		if (!wait_frame(&deadline, tick_ms * 1000))
+			goto fade;
 		k++;
 	}
 
+fade:
+	deadline = now_us();
 	/* Soft fade out both groups (~240ms) */
 	const int fade_n = 12;
 	long long fdenom = (long long)fade_n * fade_n;
 	for (int i = 1; i <= fade_n; i++) {
-		long long t0 = now_us();
 		long long rem = fade_n - i;
 		int sa = (int)((rem * rem * cur_a + fdenom / 2) / fdenom);
 		int sb = (int)((rem * rem * cur_b + fdenom / 2) / fdenom);
 		apply_groups(sa, sb);
-		sleep_hybrid(t0 + tick_ms * 1000LL);
+		if (!wait_fade_frame(&deadline, tick_ms * 1000))
+			break;
 	}
 	sinks_clear();
 }

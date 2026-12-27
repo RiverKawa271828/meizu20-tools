@@ -8,17 +8,19 @@
 
 static void run(void);
 
-const effect_t eff_chase = { "chase", "one lamp steps clockwise (120ms)", run };
+const effect_t eff_chase = { "chase", "opposite pair steps clockwise (120ms)", run };
 
 static void run(void) {
 	fprintf(stderr, "ringlight: chase, symmetric pair, 120ms/step, code=1\n");
 	int codes[RING_N];
 	int pos = 0;
+	long long deadline = now_us();
 	while (!ringlight_should_stop()) {
 		for (int i = 0; i < RING_N; i++)
 			codes[i] = (i == pos || i == (pos + RING_N / 2) % RING_N) ? 1 : 0;
 		sinks_apply(codes);
-		sleep_hybrid(now_us() + 120000LL);
+		if (!wait_frame(&deadline, 120000))
+			break;
 		pos = (pos + 1) % RING_N;
 	}
 }

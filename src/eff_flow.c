@@ -28,7 +28,7 @@ static void run(void) {
 			for (int i = 0; i < RING_N; i++)
 				codes[i] = profile[frame][(head - i + RING_N) % RING_N];
 			sinks_apply(codes);
-			if (!wait_frame(&deadline, 20000) || ringlight_should_stop())
+			if (!wait_frame(&deadline, 20000))
 				return;
 		}
 	}

@@ -62,11 +62,13 @@ static void run(void) {
 	srand((unsigned) (time(0) ^ getpid() ^ (unsigned) (now_us() & 0xffff)));
 
 	/* tumble */
-	long long deadline = now_us() + TUMBLE_MS * 1000LL;
+	long long frame = now_us();
+	long long deadline = frame + TUMBLE_MS * 1000LL;
 	int tick = TICK_START_MS;
 	while (now_us() < deadline && !ringlight_should_stop()) {
 		apply_face(face_mask(rand6()), rand() % RING_N, 1);
-		sleep_hybrid(now_us() + tick * 1000LL);
+		if (!wait_frame(&frame, tick * 1000))
+			return;
 		if (tick < TICK_END_MS)
 			tick += 2;
 	}
@@ -77,15 +79,20 @@ static void run(void) {
 	unsigned mask = face_mask(value);
 	for (int b = 0; b < BLINKS && !ringlight_should_stop(); b++) {
 		apply_face(mask, rot, 1);
-		sleep_hybrid(now_us() + BLINK_ON_MS * 1000LL);
+		if (!wait_frame(&frame, BLINK_ON_MS * 1000))
+			return;
 		apply_face(mask, rot, 0);
-		sleep_hybrid(now_us() + BLINK_OFF_MS * 1000LL);
+		if (!wait_frame(&frame, BLINK_OFF_MS * 1000))
+			return;
 	}
+	if (ringlight_should_stop())
+		return;
 	fprintf(stderr, "ringlight: dice = %d\n", value);
 
 	/* hold the result, then one-shot done — chunked so a SIGTERM (shake
 	 * re-trigger while holding) cuts the hold short instead of queueing */
 	apply_face(mask, rot, 1);
 	for (int i = 0; i < HOLD_MS / 500 && !ringlight_should_stop(); i++)
-		sleep_hybrid(now_us() + 500 * 1000LL);
+		if (!wait_frame(&frame, 500 * 1000))
+			return;
 }

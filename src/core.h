@@ -11,8 +11,7 @@ void ringlight_bind_stop(volatile sig_atomic_t *flag); /* main calls once */
 
 long long now_us(void);
 int wait_frame(long long *deadline, int period_us); /* 0 on stop or error */
-void sleep_hybrid(long long target); /* coarse sleep + spin tail (step modes) */
-void sleep_spin(long long target);   /* pure spin (dither modes, exact cadence) */
+int wait_fade_frame(long long *deadline, int period_us); /* during stop fade */
 
 int buses_open(void); /* detect + open both SY7808 i2c clients, 0 = ok */
 void buses_close(void);

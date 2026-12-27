@@ -40,6 +40,8 @@ static unsigned char g_cur[2][3] = { { 0xFF, 0xFF, 0xFF }, { 0xFF, 0xFF, 0xFF } 
 static unsigned char g_en[2] = { 0x00, 0x00 };
 static unsigned char g_en05[2] = { 0x00, 0x00 };
 
+static int g_boot = 0;
+static long long g_cap = 0, g_deadline = 0, g_next_check = 0;
 static volatile sig_atomic_t *g_stop_flag; /* points at main's flag */
 
 static void w8raw(int chip, unsigned reg, unsigned val) {
@@ -57,19 +59,25 @@ long long now_us(void) {
 
 /* Include I2C time in the frame budget. After a stall, restart the clock
  * instead of issuing a burst of overdue frames. */
-int wait_frame(long long *deadline, int period_us) {
+static int wait_tick(long long *deadline, int period_us, int fading) {
 	*deadline += period_us;
 	long long now = now_us();
 	if (*deadline <= now)
 		*deadline = now + period_us;
-	struct timespec ts = {
-		.tv_sec = *deadline / 1000000,
-		.tv_nsec = (*deadline % 1000000) * 1000,
-	};
-	while (!ringlight_should_stop()) {
+	while (fading || !ringlight_should_stop()) {
+		/* Long dark gaps must not extend a live show or boot cap. */
+		long long target = *deadline;
+		if (!fading && g_deadline && g_deadline < target)
+			target = g_deadline;
+		if (!fading && g_cap && g_cap < target)
+			target = g_cap;
+		struct timespec ts = {
+			.tv_sec = target / 1000000,
+			.tv_nsec = (target % 1000000) * 1000,
+		};
 		int err = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
 		if (!err)
-			return 1;
+			return fading || !ringlight_should_stop();
 		if (err != EINTR) {
 			fprintf(stderr, "ringlight: clock_nanosleep: %s\n", strerror(err));
 			return 0;
@@ -78,16 +86,13 @@ int wait_frame(long long *deadline, int period_us) {
 	return 0;
 }
 
-void sleep_hybrid(long long target) {
-	long long r = target - now_us();
-	if (r > 3000)
-		usleep((useconds_t)(r - 2000));
-	while (now_us() < target)
-		;
+int wait_frame(long long *deadline, int period_us) {
+	return wait_tick(deadline, period_us, 0);
 }
-void sleep_spin(long long target) {
-	while (now_us() < target)
-		;
+
+/* A stop request starts the bounded fade, so it must not skip its sleeps. */
+int wait_fade_frame(long long *deadline, int period_us) {
+	return wait_tick(deadline, period_us, 1);
 }
 
 static int find_bus(const char *master) {
@@ -223,8 +228,6 @@ int ring_sink_of(int lamp) {
 }
 
 /* ---- boot state machine ---- */
-static int g_boot = 0;
-static long long g_cap = 0, g_deadline = 0, g_next_check = 0;
 
 static int graphical_active(void) {
 	pid_t p = fork();
