@@ -99,6 +99,12 @@ ApplicationWindow {
 
 			readonly property var entries: [
 				{
+					title: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check",
+					desc: Qt.locale().name.startsWith("zh") ? "日常自检与装机验收" : "Daily checks and installation verification",
+					badge: "CHK",
+					page: "SelfCheckView.qml"
+				},
+				{
 					title: qsTr("Light Show"),
 					desc: ringctl.bootMode === "off"
 						? qsTr("Boot LED animation off")

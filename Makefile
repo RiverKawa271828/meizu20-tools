@@ -46,4 +46,9 @@ clean:
 install-self-check:
 	install -Dm755 meizu20-self-check $(DESTDIR)$(PREFIX)/bin/meizu20-self-check
 	install -Dm644 meizu20-self-check.service $(DESTDIR)$(PREFIX)/lib/systemd/user/meizu20-self-check.service
+	install -Dm644 meizu20-install-check.service $(DESTDIR)$(PREFIX)/lib/systemd/user/meizu20-install-check.service
+	install -Dm644 gui/SelfCheckText.js $(DESTDIR)$(PREFIX)/share/ringlight/SelfCheckText.js
+	install -Dm644 gui/SelfCheckView.qml $(DESTDIR)$(PREFIX)/share/ringlight/SelfCheckView.qml
 	install -Dm644 gui/SelfCheckPage.qml $(DESTDIR)$(PREFIX)/share/ringlight/SelfCheckPage.qml
+	install -Dm755 meizu20-check-iio $(DESTDIR)$(PREFIX)/libexec/meizu20-check-iio
+	install -Dm644 org.meizu20.tools.check-iio.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.meizu20.tools.check-iio.policy

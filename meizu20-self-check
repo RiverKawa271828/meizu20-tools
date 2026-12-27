@@ -15,6 +15,10 @@ import uuid
 PACKAGES = """linux-meizu-meizu20 device-meizu-meizu20 firmware-meizu-meizu20
 meizu20-tools iio-sensor-proxy libcamera libcamera-ipa hexagonrpcd modemmanager
 81voltd callaudiod libfprint neardevil gst-iris-meizu20""".split()
+MARATHON_PACKAGES = """linux-meizu-meizu20 device-meizu-meizu20 firmware-meizu-meizu20
+device-meizu-meizu20-marathon marathon-shell meizu20-tools iio-sensor-proxy-meizu20
+libcamera libcamera-ipa hexagonrpcd-meizu20 modemmanager-meizu20 81voltd libfprint
+tqftpserv-meizu20 gst-iris-meizu20""".split()
 OPTIONAL = {"neardevil": "plasma-mobile", "gst-iris-meizu20": "gst-plugins-good"}
 UNITS = ["ModemManager", "iio-sensor-proxy", "meizu-audio-route", "ringlight-sensor", "meizu-wowlan"]
 VERSION = r"[0-9][A-Za-z0-9._+~-]{0,79}-r[0-9]+"
@@ -28,14 +32,15 @@ def read(path):
         return None
 
 
-def baseline(data):
+def baseline(data, marathon=False):
+    target = "meizu-meizu20/marathon" if marathon else "meizu-meizu20/nura"
     try:
         obj = json.loads(data)
         versions = obj["packages"]
-        if (obj["schema"] == 1 and obj["target"] == "meizu-meizu20/plasma-mobile"
+        if (obj["schema"] == 1 and obj["target"] == target
                 and re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}", obj["build"])
                 and isinstance(versions, dict)
-                and all(re.fullmatch(VERSION, versions[p]) for p in PACKAGES)):
+                and all(re.fullmatch(VERSION, versions[p]) for p in (MARATHON_PACKAGES if marathon else PACKAGES))):
             return obj["build"], versions
     except (ValueError, KeyError, TypeError):
         pass
@@ -64,14 +69,83 @@ def command(*args):
     return None
 
 
-def check(root=Path("/"), run=command, progress=lambda _: None):
+def hardware(path, run, add):
+    """Only enumerate registered devices. Never open hardware or change power state."""
+    def node(key, label, *patterns):
+        try:
+            found = all(any(path("/").glob(pattern)) for pattern in patterns)
+        except OSError:
+            found = False
+        add("hw." + key, label, "已识别", "已识别" if found else None, "未发现节点或访问受限")
+
+    def names(key, label, pattern, expected):
+        values = [read(f) for f in path("/").glob(pattern)]
+        present = all(any(v and v.startswith(prefix) for v in values) for prefix in expected)
+        add("hw." + key, label, "已识别", "已识别" if present else None, "未发现节点或访问受限")
+
+    drivers = "sys/bus/platform/drivers/"
+    for key, label, patterns in [
+        ("display", "DSI 屏幕与背光", ["sys/class/drm/card*-DSI-*", "sys/class/backlight/*"]),
+        ("gpu", "Adreno 图形处理器", [drivers + "adreno/*.gpu", "dev/dri/renderD*"]),
+        ("storage", "UFS 存储", [drivers + "ufshcd-qcom/*.ufshc", "sys/block/sda"]),
+        ("usb", "USB-C 控制器", ["sys/class/typec/port[0-9]", "sys/class/udc/*"]),
+        ("thermal", "温度传感器", ["sys/class/thermal/thermal_zone*"]),
+        ("wifi", "Wi-Fi", ["sys/class/ieee80211/phy*"]),
+        ("bluetooth", "蓝牙", ["sys/class/bluetooth/hci*"]),
+        ("nfc", "NFC", ["sys/class/nfc/nfc*"]),
+        ("ir", "红外发射器", ["dev/meizu-ir", "sys/class/rc/rc*"]),
+        ("finger", "QFS4008 指纹驱动", [drivers + "meizu-qfs4008-trial/qfs4008-trial"]),
+        ("camera", "相机采集控制器", [drivers + "qcom-camss/*.isp", "dev/media*"]),
+        ("audio", "音频播放与录音节点", ["sys/class/sound/pcm*p", "sys/class/sound/pcm*c"]),
+        ("flash", "双环灯控制器", ["sys/class/leds/white:flash_1", "sys/class/leds/white:flash_2"]),
+        ("amps", "双功放驱动", ["sys/bus/i2c/drivers/cs35l45/*-0030", "sys/bus/i2c/drivers/cs35l45/*-0031"]),
+    ]:
+        node(key, label, *patterns)
+    inputs = "sys/class/input/event*/device/name"
+    names("touch", "触摸屏", inputs, ["Goodix Berlin"])
+    names("keys", "电源键与侧键", inputs, ["pmic_pwrkey", "gpio-keys"])
+    names("haptics", "振动马达驱动", inputs, ["aw8697-haptics"])
+    names("power", "电池与 USB 供电", "sys/class/power_supply/*/type", ["Battery", "USB"])
+    names("rtc", "硬件时钟", "sys/class/rtc/*/name", ["rtc-pm8xxx"])
+    names("iris", "Iris 视频编解码", "sys/class/video4linux/*/name", ["qcom-iris-decoder", "qcom-iris-encoder"])
+    for name in ("modem", "adsp", "cdsp"):
+        states = [read(f.parent / "state") for f in path("/sys/class/remoteproc").glob("*/name")
+                  if read(f) == name]
+        state = states[0] if len(states) == 1 else None
+        add("hw." + name, name.upper(), "running", state if state in
+            ("running", "crashed", "offline", "suspended") else None, "检查协处理器状态",
+            "unknown" if state in ("offline", "suspended") else None)
+    for prop, label in [("HasAccelerometer", "加速度计"), ("HasAmbientLight", "环境光传感器")]:
+        value = run("busctl", "--auto-start=no", "get-property", "net.hadess.SensorProxy",
+                    "/net/hadess/SensorProxy", "net.hadess.SensorProxy", prop)
+        add("hw." + prop, label, "可用", {"b true": "可用", "b false": "不可用"}.get(value),
+            "检查传感器服务")
+
+
+def qmi_compatible(directory):
+    # Resolve the installed library without pinning its package release or SONAME.
+    import ctypes
+    try:
+        libraries = {p.resolve(strict=True) for p in directory.glob("libqmi-glib.so.[0-9]*")}
+        if len(libraries) != 1:
+            return None
+        lib = ctypes.CDLL(str(libraries.pop()))
+        return all(hasattr(lib, "qmi_message_loc_register_events_input_set_client_" + suffix)
+                   for suffix in ("string_id", "type"))
+    except (ImportError, OSError):
+        return None
+
+
+def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False):
     def path(name):
         return root / name.lstrip("/")
 
-    build, versions = baseline(read(path(BASE)))
+    marathon = path("/usr/share/ringlight/self-check-marathon").exists()
+    packages = MARATHON_PACKAGES if marathon else PACKAGES
+    build, versions = baseline(read(path(BASE)), marathon) if strict else ("Daily", {})
     rows = []
     group = 0
-    report = dict(schema=1, build=build, rows=rows, run=str(uuid.uuid4()),
+    report = dict(schema=2, mode="install" if strict else "daily", build=build, rows=rows, run=str(uuid.uuid4()),
                   boot=read(path("/proc/sys/kernel/random/boot_id")), state="running",
                   date=time.strftime("%Y-%m-%d %H:%M:%S"))
 
@@ -82,32 +156,62 @@ def check(root=Path("/"), run=command, progress=lambda _: None):
                          status=status, reason=reason if status in ("fail", "unknown") else ""))
     progress(report)
     cmd = read(path("/proc/cmdline"))
-    add("boot", "启动参数", "nura.boot=1",
-        ("nura.boot=1" if "nura.boot=1" in cmd.split() else "未找到") if cmd else None,
+    flag = "marathon.boot=1" if marathon else "nura.boot=1"
+    add("boot", "启动参数", flag,
+        (flag if flag in cmd.split() else "未找到") if cmd else None,
         "核对启动项")
     kernel = re.search(r"#(\d+)\b", read(path("/proc/sys/kernel/version")) or "")
-    want = "#" + str(int(versions[PACKAGES[0]].split("-r")[-1]) + 1) if versions else None
+    raw = read(path("/lib/apk/db/installed"))
+    db = installed(raw)
+    package = (versions if strict else db or {}).get(PACKAGES[0], "")
+    revision = re.fullmatch(VERSION, package)
+    want = "#" + str(int(package.split("-r")[-1]) + 1) if revision else None
     add("kernel", "内核代际", want, kernel[0] if kernel else None,
-        "核对启动镜像与内核包" if versions else "缺少版本基线")
-    db = installed(read(path("/lib/apk/db/installed")))
-    for p in PACKAGES:
-        if db and p in OPTIONAL and OPTIONAL[p] not in db:
+        "缺少版本基线" if strict and not versions else "核对启动镜像与内核包")
+    if not strict:
+        release = read(path("/proc/sys/kernel/osrelease"))
+        match = None
+        if db and re.fullmatch(r"[0-9][a-zA-Z0-9._+-]*", release or ""):
+            directory = "usr/lib/modules/" + release
+            owner = next((block for block in raw.split("\n\n")
+                          if "\nP:" + PACKAGES[0] + "\n" in "\n" + block), "")
+            try:
+                index = path(directory + "/modules.dep")
+                match = "F:" + directory in owner.splitlines() and index.stat().st_size > 0
+            except FileNotFoundError:
+                match = False
+            except OSError:
+                pass
+        add("modules", "运行内核模块目录", "匹配", None if match is None else
+            "匹配" if match else "不匹配", "检查内核包和模块索引")
+    for p in packages:
+        if db and not marathon and p in OPTIONAL and OPTIONAL[p] not in db:
             add(p, p, None, "未安装 " + OPTIONAL[p], status="skip")
             continue
         got = db.get(p, "缺包") if db else None
         if got != "缺包" and not re.fullmatch(VERSION, got or ""):
             got = None
+        if not strict:
+            add(p, p, "已安装", got, "安装数据库不可读或格式异常" if not got else "核对本地安装包",
+                "unknown" if not got else "fail" if got == "缺包" else "pass")
+            continue
         add(p, p, versions.get(p), got, "安装数据库不可读或格式异常" if not got else
             "缺少版本基线" if not versions else "核对本地安装包")
-    for p in ("iio-sensor-proxy-systemd", "iio-sensor-proxy-udev"):
+    proxy = "iio-sensor-proxy-meizu20" if marathon else "iio-sensor-proxy"
+    for p in (proxy + "-systemd", proxy + "-udev"):
         add(p, p, "已安装", ("已安装" if p in db else "缺包") if db else None, "核对传感器子包")
-    floor = "1.38.0_git20261115-r0"
-    ver = db.get("libqmi") if db else None
-    valid = re.fullmatch(VERSION, ver or "")
-    cmp = run("apk", "version", "-t", ver, floor) if valid else None
-    add("libqmi", "libqmi", "≥ " + floor, ver if valid else "缺包" if db and not ver else None,
-        "核对 libqmi 版本", "pass" if cmp in ("=", ">") else
-        "fail" if cmp == "<" or (db and not ver) else "unknown")
+    if strict:
+        floor = "1.38.0_git20261115-r0"
+        ver = db.get("libqmi") if db else None
+        valid = re.fullmatch(VERSION, ver or "")
+        cmp = run("apk", "version", "-t", ver, floor) if valid else None
+        add("libqmi", "libqmi", "≥ " + floor, ver if valid else "缺包" if db and not ver else None,
+            "核对 libqmi 版本", "pass" if cmp in ("=", ">") else
+            "fail" if cmp == "<" or (db and not ver) else "unknown")
+    else:
+        compatible = qmi_compatible(path("/usr/lib")) if db and "libqmi" in db else False if db else None
+        add("libqmi", "libqmi 定位接口", "可用", None if compatible is None else
+            "可用" if compatible else "不可用", "检查定位接口依赖")
     progress(report)
     group = 1
     for unit in UNITS:
@@ -160,6 +264,8 @@ def check(root=Path("/"), run=command, progress=lambda _: None):
     add("cspl", "本次启动音频保护记录", "RUNNING",
         "RUNNING" if "CSPL protection RUNNING" in (log or "") else None,
         "未见记录或日志受限，不代表音频实测结果")
+    group = 3
+    hardware(path, run, add)
     states = {row["status"] for row in rows}
     report["state"] = "fail" if "fail" in states else "unknown" if "unknown" in states else "pass"
     return report
@@ -174,13 +280,15 @@ def save(file, obj):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--service", action="store_true")
-    if parser.parse_args().service:
+    parser.add_argument("--install", action="store_true", help="check the packaged installation baseline")
+    args = parser.parse_args()
+    if args.service:
         directory = Path(os.environ["XDG_RUNTIME_DIR"])
         with (directory / "meizu20-self-check.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            file = directory / "meizu20-self-check.json"
-            save(file, check(progress=lambda obj: save(file, obj)))
+            file = directory / ("meizu20-install-check.json" if args.install else "meizu20-self-check.json")
+            save(file, check(progress=lambda obj: save(file, obj), strict=args.install))
     else:
-        result = check()
+        result = check(strict=args.install)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])

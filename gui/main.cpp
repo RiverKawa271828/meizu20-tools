@@ -1216,6 +1216,7 @@ private:
 };
 
 #include <QClipboard>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
@@ -1225,6 +1226,10 @@ class SelfCheck : public QObject {
 	Q_OBJECT
 	Q_PROPERTY(bool busy READ busy NOTIFY changed)
 	Q_PROPERTY(QVariantMap report READ report NOTIFY changed)
+	Q_PROPERTY(bool strict READ strict NOTIFY changed)
+	Q_PROPERTY(bool canVerify READ canVerify CONSTANT)
+	Q_PROPERTY(bool authorizing MEMBER verifying NOTIFY changed)
+	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
 public:
 	SelfCheck() {
 		m_report = readReport();
@@ -1249,40 +1254,101 @@ public:
 	}
 	bool busy() const { return running; }
 	QVariantMap report() const { return m_report; }
+	bool strict() const { return installation; }
+	bool canVerify() const { return QFile::exists("/usr/libexec/meizu20-check-iio"); }
+	Q_INVOKABLE void selectMode(bool value) {
+		if (running || installation == value) return;
+		installation = value;
+		authFailed = false;
+		m_report = readReport();
+		if (m_report.value("state") == "running") m_report.clear();
+		emit changed();
+	}
 	Q_INVOKABLE void start() {
 		if (running) return;
+		authFailed = false;
 		previous = readReport().value("run").toString();
 		m_report.clear();
 		running = true;
 		emit changed();
 		poll.start(300);
 		deadline.start(40000);
-		process.start("systemctl", {"--user", "start", "meizu20-self-check.service"});
+		process.start("systemctl", {"--user", "start", installation ? "meizu20-install-check.service" : "meizu20-self-check.service"});
 	}
-	Q_INVOKABLE void copySummary() {
-		if (running || m_report.value("rows").toList().isEmpty()) return;
-		QStringList lines{m_report.value("build").toString(), m_report.value("date").toString()};
-		for (const auto &value : m_report.value("rows").toList()) {
-			const auto row = value.toMap();
-			lines << QString("%1 %2 (%3 / %4)").arg(row.value("status").toString(),
-				row.value("id").toString(), row.value("actual").toString(), row.value("expected").toString());
+	Q_INVOKABLE void verifyIio() {
+		if (running || !canVerify()) return;
+		for (const auto &item : m_report.value("rows").toList()) {
+			const auto row = item.toMap();
+			if (row.value("id") != "exe" || row.value("status") != "unknown") continue;
+			process.readAllStandardOutput();
+			verifying = running = true;
+			authFailed = false;
+			emit changed();
+			deadline.start(90000);
+			process.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-check-iio"});
+			return;
 		}
-		QGuiApplication::clipboard()->setText(lines.join('\n'));
+	}
+	Q_INVOKABLE void copySummary(const QString &summary) {
+		if (!running && !m_report.value("rows").toList().isEmpty())
+			QGuiApplication::clipboard()->setText(summary);
 	}
 signals:
 	void changed();
 private:
+	QString reportPath() const {
+		return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+			+ (installation ? "/meizu20-install-check.json" : "/meizu20-self-check.json");
+	}
 	QVariantMap readReport() const {
-		QFile file(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
-			+ "/meizu20-self-check.json");
+		QFile file(reportPath());
 		QFile boot("/proc/sys/kernel/random/boot_id");
 		if (!file.open(QIODevice::ReadOnly) || !boot.open(QIODevice::ReadOnly)) return {};
 		auto data = QJsonDocument::fromJson(file.read(65536)).object();
-		if (data.value("schema").toInt() != 1 || data.value("run").toString().isEmpty()
+		if (data.value("schema").toInt() != 2
+		    || data.value("mode").toString() != (installation ? "install" : "daily")
+		    || data.value("run").toString().isEmpty()
 		    || data.value("boot").toString() != QString::fromLatin1(boot.readAll().trimmed())) return {};
 		return data.toVariantMap();
 	}
+	void finishVerification(bool ok) {
+		deadline.stop();
+		const auto answer = process.readAllStandardOutput().trimmed();
+		auto current = readReport();
+		verifying = running = false;
+		if (!ok || (answer != "match" && answer != "mismatch")
+		    || current.value("run") != m_report.value("run")) {
+			authFailed = true;
+			emit changed();
+			return;
+		}
+		auto rows = current.value("rows").toList();
+		bool failed = false, unknown = false;
+		for (auto &item : rows) {
+			auto row = item.toMap();
+			if (row.value("id") == "exe") {
+				const bool same = answer == "match";
+				row["status"] = same ? "pass" : "fail";
+				row["actual"] = same ? "同一文件" : "不同文件";
+				row["reason"] = same ? "" : "检查升级后进程";
+				item = row;
+			}
+			failed |= row.value("status") == "fail";
+			unknown |= row.value("status") == "unknown";
+		}
+		current["rows"] = rows;
+		current["state"] = failed ? "fail" : unknown ? "unknown" : "pass";
+		QSaveFile file(reportPath());
+		const auto bytes = QJsonDocument::fromVariant(current).toJson(QJsonDocument::Compact);
+		if (file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+		    && file.write(bytes) == bytes.size() && file.commit())
+			m_report = current;
+		else
+			authFailed = true;
+		emit changed();
+	}
 	void finish(bool ok) {
+		if (verifying) return finishVerification(ok);
 		poll.stop();
 		deadline.stop();
 		running = false;
@@ -1298,6 +1364,8 @@ private:
 	QString previous;
 	QVariantMap m_report;
 	bool running = false;
+	bool installation = false;
+	bool verifying = false, authFailed = false;
 };
 
 int main(int argc, char **argv) {

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <action id="org.meizu20.tools.check-iio">
+    <description>Verify the running IIO sensor service</description>
+    <description xml:lang="zh_CN">核对正在运行的传感器服务</description>
+    <message>Authenticate to compare the IIO process with its installed executable</message>
+    <message xml:lang="zh_CN">授权核对传感器进程和已安装的程序文件</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/meizu20-check-iio</annotate>
+  </action>
+</policyconfig>

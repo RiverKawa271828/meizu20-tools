@@ -26,8 +26,8 @@ Kirigami.ApplicationWindow {
 
 		FormCard.FormCard {
 			FormCard.FormButtonDelegate {
-				text: qsTr("整机自检")
-				description: qsTr("离线检查启动、软件包、服务与固件")
+				text: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check"
+				description: Qt.locale().name.startsWith("zh") ? "日常自检与装机验收" : "Daily checks and installation verification"
 				icon.name: "tools-report-bug"
 				onClicked: applicationWindow().pageStack.push(
 					Qt.resolvedUrl("SelfCheckPage.qml"))
