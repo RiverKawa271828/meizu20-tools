@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* eff_random.c — router-style random blinks (user round 135+2): each round
  * picks 1..6 lamps at random; every picked lamp blinks 1..3 times with
- * random on/off windows at level 1 (17.6mA floor); when all lamps are done
+ * random on/off windows at level 1; when all lamps are done
  * the round ends and a new random round begins.
  */
 #include "core.h"

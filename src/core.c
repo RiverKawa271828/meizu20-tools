@@ -3,7 +3,7 @@
  * Hardware map (round 135 calibration): dual SY7808 @0x63,
  * A = i2c master 98c000, B = 988000 (bus numbers drift; probe via of_node).
  * Registers: 0x01 enable (L1 b0 | L2 b1 | torch mode b3), 0x05 (L3 enable b7),
- * 0x06/07/08 torch current codes, 60 levels x 17.58mA, no auto-increment.
+ * 0x06/07/08 torch current codes, no auto-increment.
  * Lamp map (user-counted): 1=B L1, 2=A L3, 3=B L2, 4=A L1, 5=B L3, 6=A L2.
  */
 #include "core.h"
@@ -150,9 +150,9 @@ void buses_close(void) {
 			close(g_fd[i]);
 }
 
-/* level semantics (round 135+2 arbitration): register value V = (V+1)×17.58mA —
+/* level semantics (round 135+2 arbitration): see docs/led-ring-guide.md §3 —
  * there is NO "zero current" register; OFF = disable the sink's enable bit.
- * level 0 = sink disabled; level L≥1 = register L-1 (L1 = 17.58mA minimum). */
+ * level 0 = sink disabled; level L≥1 = register L-1 (L1 = minimum on). */
 static void sink_set(int chip, int ri, unsigned level) {
 	/* current register: only meaningful when enabled */
 	unsigned char reg = level ? (unsigned char)(level - 1) : 0;

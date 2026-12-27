@@ -7,7 +7,7 @@
  * 0.1s dark), result face holds 5s, then run() RETURNS — one-shot. The
  * shake trigger launches it via `ringlight live` (plays once, lamps go
  * dark); as the boot effect the same sequence runs inside the boot
- * window. Every frame is L1 (17.6mA floor), constant current.
+ * window. Every frame is L1, constant current.
  * The value goes to the journal ("dice = N") so throws verify headless.
  */
 #include "core.h"
