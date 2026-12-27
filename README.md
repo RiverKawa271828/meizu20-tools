@@ -11,6 +11,8 @@ from GitHub Releases.
 
 ## Contents
 
+Planned for Plasma Mobile — [整机自检 · scope and acceptance criteria](docs/self-check.md).
+
 | Path | What |
 |---|---|
 | `src/` | Modular C LED-ring engine (`ringlight`): one effect = `src/eff_<name>.c` + one line in `src/effects.c`. Dual SY7808 ring flash, 6 lamps, per-lamp on/off + current control. |
