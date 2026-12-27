@@ -773,6 +773,17 @@ private:
 /* Poll only while a network view is visible. During Wi-Fi resume even an
  * ip link query may block on RTNL. Bound the entire asynchronous snapshot
  * and never queue a second child while the first is still exiting. */
+static void stopChildOnExit(QProcess &child, QObject *owner)
+{
+	// QProcess may emit finished() from its destructor after the owner's
+	// result buffers are gone. Disconnect before destroying any members.
+	QObject::disconnect(&child, nullptr, owner, nullptr);
+	if (child.state() != QProcess::NotRunning) {
+		child.kill();
+		child.waitForFinished(1000);
+	}
+}
+
 class NetCtl : public QObject {
 	Q_OBJECT
 	Q_PROPERTY(QVariantList interfaces MEMBER m_interfaces NOTIFY changed)
@@ -780,6 +791,8 @@ class NetCtl : public QObject {
 	Q_PROPERTY(QString dns MEMBER m_dns NOTIFY changed)
 	Q_PROPERTY(QString updated MEMBER m_updated NOTIFY changed)
 public:
+	~NetCtl() override { stopChildOnExit(query, this); }
+
 	explicit NetCtl(QObject *parent = nullptr) : QObject(parent) {
 		retry.setSingleShot(true);
 		timeout.setSingleShot(true);
@@ -1271,6 +1284,7 @@ class SelfCheck : public QObject {
 	Q_PROPERTY(bool authorizing MEMBER verifying NOTIFY changed)
 	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
 public:
+	~SelfCheck() override { stopChildOnExit(process, this); }
 	SelfCheck() {
 		m_report = readReport();
 		if (m_report.value("state") == "running")
@@ -1518,10 +1532,11 @@ int main(int argc, char **argv) {
 	InfraredCtl infrared;
 	FingerprintCtl fingerprint;
 	SelfCheck selfCheck;
-	QQmlApplicationEngine engine;
 	RingCtl ctl;
 	GnssCtl gnss;
 	NetCtl net;
+	// Destroy pages before their context objects, including inactive stack entries.
+	QQmlApplicationEngine engine;
 	ctl.refresh();
 	gnss.load_pref();
 	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
