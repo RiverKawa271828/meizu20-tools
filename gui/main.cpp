@@ -1215,6 +1215,91 @@ private:
 	bool m_failed = false;
 };
 
+#include <QClipboard>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+#include <QTimer>
+
+class SelfCheck : public QObject {
+	Q_OBJECT
+	Q_PROPERTY(bool busy READ busy NOTIFY changed)
+	Q_PROPERTY(QVariantMap report READ report NOTIFY changed)
+public:
+	SelfCheck() {
+		m_report = readReport();
+		if (m_report.value("state") == "running")
+			m_report.clear();
+		connect(&poll, &QTimer::timeout, this, [this] {
+			const auto current = readReport();
+			if (current.value("run").toString() != previous && current.value("state") == "running") {
+				m_report = current;
+				emit changed();
+			}
+		});
+		connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+			finish(code == 0 && status == QProcess::NormalExit);
+		});
+		connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+			if (error == QProcess::FailedToStart)
+				finish(false);
+		});
+		deadline.setSingleShot(true);
+		connect(&deadline, &QTimer::timeout, &process, &QProcess::kill);
+	}
+	bool busy() const { return running; }
+	QVariantMap report() const { return m_report; }
+	Q_INVOKABLE void start() {
+		if (running) return;
+		previous = readReport().value("run").toString();
+		m_report.clear();
+		running = true;
+		emit changed();
+		poll.start(300);
+		deadline.start(40000);
+		process.start("systemctl", {"--user", "start", "meizu20-self-check.service"});
+	}
+	Q_INVOKABLE void copySummary() {
+		if (running || m_report.value("rows").toList().isEmpty()) return;
+		QStringList lines{m_report.value("build").toString(), m_report.value("date").toString()};
+		for (const auto &value : m_report.value("rows").toList()) {
+			const auto row = value.toMap();
+			lines << QString("%1 %2 (%3 / %4)").arg(row.value("status").toString(),
+				row.value("id").toString(), row.value("actual").toString(), row.value("expected").toString());
+		}
+		QGuiApplication::clipboard()->setText(lines.join('\n'));
+	}
+signals:
+	void changed();
+private:
+	QVariantMap readReport() const {
+		QFile file(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+			+ "/meizu20-self-check.json");
+		QFile boot("/proc/sys/kernel/random/boot_id");
+		if (!file.open(QIODevice::ReadOnly) || !boot.open(QIODevice::ReadOnly)) return {};
+		auto data = QJsonDocument::fromJson(file.read(65536)).object();
+		if (data.value("schema").toInt() != 1 || data.value("run").toString().isEmpty()
+		    || data.value("boot").toString() != QString::fromLatin1(boot.readAll().trimmed())) return {};
+		return data.toVariantMap();
+	}
+	void finish(bool ok) {
+		poll.stop();
+		deadline.stop();
+		running = false;
+		m_report = readReport();
+		if (!ok || m_report.value("run").toString() == previous
+		    || m_report.value("rows").toList().isEmpty()
+		    || !QStringList{"pass", "unknown", "fail"}.contains(m_report.value("state").toString()))
+			m_report = {{"state", "error"}};
+		emit changed();
+	}
+	QTimer poll, deadline;
+	QProcess process;
+	QString previous;
+	QVariantMap m_report;
+	bool running = false;
+};
+
 int main(int argc, char **argv) {
 	QGuiApplication app(argc, argv);
 	/* Headless diagnostic for the Network page: prints exactly what NetCtl
@@ -1292,6 +1377,7 @@ int main(int argc, char **argv) {
 	NfcCtl nfc;
 	InfraredCtl infrared;
 	FingerprintCtl fingerprint;
+	SelfCheck selfCheck;
 	QQmlApplicationEngine engine;
 	RingCtl ctl;
 	GnssCtl gnss;
@@ -1304,6 +1390,7 @@ int main(int argc, char **argv) {
 	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
 	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
 	engine.rootContext()->setContextProperty(QStringLiteral("fingerprint"), &fingerprint);
+	engine.rootContext()->setContextProperty(QStringLiteral("selfCheck"), &selfCheck);
 	engine.load(QUrl::fromLocalFile(qmlPath));
 	if (engine.rootObjects().isEmpty())
 		return 1;

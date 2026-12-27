@@ -11,7 +11,7 @@ from GitHub Releases.
 
 ## Contents
 
-Planned for Plasma Mobile — [整机自检 · scope and acceptance criteria](docs/self-check.md).
+Plasma Mobile — [整机自检 · scope and acceptance criteria](docs/self-check.md).
 
 | Path | What |
 |---|---|

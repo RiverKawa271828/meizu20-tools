@@ -41,3 +41,9 @@ clean:
 	rm -f $(BIN) $(SENSOR_BIN) $(GUI_BIN) main.moc
 
 .PHONY: all install clean gui
+
+.PHONY: install-self-check
+install-self-check:
+	install -Dm755 meizu20-self-check $(DESTDIR)$(PREFIX)/bin/meizu20-self-check
+	install -Dm644 meizu20-self-check.service $(DESTDIR)$(PREFIX)/lib/systemd/user/meizu20-self-check.service
+	install -Dm644 gui/SelfCheckPage.qml $(DESTDIR)$(PREFIX)/share/ringlight/SelfCheckPage.qml

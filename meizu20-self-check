@@ -1,0 +1,186 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+
+PACKAGES = """linux-meizu-meizu20 device-meizu-meizu20 firmware-meizu-meizu20
+meizu20-tools iio-sensor-proxy libcamera libcamera-ipa hexagonrpcd modemmanager
+81voltd callaudiod libfprint neardevil gst-iris-meizu20""".split()
+OPTIONAL = {"neardevil": "plasma-mobile", "gst-iris-meizu20": "gst-plugins-good"}
+UNITS = ["ModemManager", "iio-sensor-proxy", "meizu-audio-route", "ringlight-sensor", "meizu-wowlan"]
+VERSION = r"[0-9][A-Za-z0-9._+~-]{0,79}-r[0-9]+"
+BASE = "/usr/share/ringlight/self-check.json"
+
+
+def read(path):
+    try:
+        return Path(path).read_text().strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+def baseline(data):
+    try:
+        obj = json.loads(data)
+        versions = obj["packages"]
+        if (obj["schema"] == 1 and obj["target"] == "meizu-meizu20/plasma-mobile"
+                and re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}", obj["build"])
+                and isinstance(versions, dict)
+                and all(re.fullmatch(VERSION, versions[p]) for p in PACKAGES)):
+            return obj["build"], versions
+    except (ValueError, KeyError, TypeError):
+        pass
+    return "无有效基线", {}
+
+
+def installed(data):
+    result = {}
+    for block in (data or "").strip().split("\n\n"):
+        fields = dict(line.split(":", 1) for line in block.splitlines()
+                      if line.startswith(("P:", "V:")))
+        if not fields.get("P") or not fields.get("V") or fields["P"] in result:
+            return None
+        result[fields["P"]] = fields["V"]
+    return result
+
+
+def command(*args):
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=2, text=True,
+                              env=dict(os.environ, LC_ALL="C", PATH="/usr/bin:/bin:/usr/sbin:/sbin"))
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def check(root=Path("/"), run=command, progress=lambda _: None):
+    def path(name):
+        return root / name.lstrip("/")
+
+    build, versions = baseline(read(path(BASE)))
+    rows = []
+    group = 0
+    report = dict(schema=1, build=build, rows=rows, run=str(uuid.uuid4()),
+                  boot=read(path("/proc/sys/kernel/random/boot_id")), state="running",
+                  date=time.strftime("%Y-%m-%d %H:%M:%S"))
+
+    def add(key, name, want, got, reason="", status=None):
+        if not status:
+            status = "unknown" if None in (want, got) else "pass" if want == got else "fail"
+        rows.append(dict(id=key, group=group, name=name, expected=want or "—", actual=got or "—",
+                         status=status, reason=reason if status in ("fail", "unknown") else ""))
+    progress(report)
+    cmd = read(path("/proc/cmdline"))
+    add("boot", "启动参数", "nura.boot=1",
+        ("nura.boot=1" if "nura.boot=1" in cmd.split() else "未找到") if cmd else None,
+        "核对启动项")
+    kernel = re.search(r"#(\d+)\b", read(path("/proc/sys/kernel/version")) or "")
+    want = "#" + str(int(versions[PACKAGES[0]].split("-r")[-1]) + 1) if versions else None
+    add("kernel", "内核代际", want, kernel[0] if kernel else None,
+        "核对启动镜像与内核包" if versions else "缺少版本基线")
+    db = installed(read(path("/lib/apk/db/installed")))
+    for p in PACKAGES:
+        if db and p in OPTIONAL and OPTIONAL[p] not in db:
+            add(p, p, None, "未安装 " + OPTIONAL[p], status="skip")
+            continue
+        got = db.get(p, "缺包") if db else None
+        if got != "缺包" and not re.fullmatch(VERSION, got or ""):
+            got = None
+        add(p, p, versions.get(p), got, "安装数据库不可读或格式异常" if not got else
+            "缺少版本基线" if not versions else "核对本地安装包")
+    for p in ("iio-sensor-proxy-systemd", "iio-sensor-proxy-udev"):
+        add(p, p, "已安装", ("已安装" if p in db else "缺包") if db else None, "核对传感器子包")
+    floor = "1.38.0_git20261115-r0"
+    ver = db.get("libqmi") if db else None
+    valid = re.fullmatch(VERSION, ver or "")
+    cmp = run("apk", "version", "-t", ver, floor) if valid else None
+    add("libqmi", "libqmi", "≥ " + floor, ver if valid else "缺包" if db and not ver else None,
+        "核对 libqmi 版本", "pass" if cmp in ("=", ">") else
+        "fail" if cmp == "<" or (db and not ver) else "unknown")
+    progress(report)
+    group = 1
+    for unit in UNITS:
+        state = run("systemctl", "show", "-p", "ActiveState", "--value", unit + ".service")
+        if state not in ("active", "inactive", "failed", "activating", "deactivating", "reloading"):
+            state = None
+        add("service." + unit, unit, "active", state, "稍后复查服务状态",
+            "unknown" if state in ("activating", "deactivating", "reloading") else None)
+        progress(report)
+    failed = run("systemctl", "show", "-p", "NFailedUnits", "--value")
+    count = failed if re.fullmatch("[0-9]+", failed or "") else None
+    add("failed", "失败单元数", "0", count, "查看系统失败单元")
+    old = run("systemctl", "show", "modem-gnss.service", "-p", "LoadState,UnitFileState")
+    fields = dict(s.split("=", 1) for s in (old or "").splitlines() if "=" in s)
+    state = "not-found" if fields.get("LoadState") == "not-found" else fields.get("UnitFileState")
+    known = ("disabled", "masked", "not-found", "enabled", "enabled-runtime")
+    add("legacy", "旧定位服务", "禁用或不存在", state if state in known else None,
+        "核对 modem-gnss 配置", "pass" if state in known[:3] else "fail" if state in known else "unknown")
+    group = 2
+    prox = run("busctl", "--auto-start=no", "get-property", "net.hadess.SensorProxy",
+               "/net/hadess/SensorProxy", "net.hadess.SensorProxy", "HasProximity")
+    add("prox", "距离传感器", "可用", {"b true": "可用", "b false": "不可用"}.get(prox),
+        "检查传感器服务")
+    pid = run("systemctl", "show", "iio-sensor-proxy.service", "-p", "MainPID", "--value")
+    same = None
+    if re.fullmatch("[1-9][0-9]*", pid or ""):
+        try:
+            same = path("/proc/" + pid + "/exe").samefile(path("/usr/libexec/iio-sensor-proxy"))
+        except OSError:
+            pass
+    add("exe", "传感器进程与磁盘文件", "同一文件", None if same is None else
+        "同一文件" if same else "不同文件", "当前用户无法核实进程文件" if same is None else "检查升级后进程")
+    progress(report)
+    fw = path("/lib/firmware")
+    try:
+        cirrus = str(sum(f.is_file() for f in (fw / "cirrus").iterdir() if not f.name.startswith(".")))
+    except FileNotFoundError:
+        cirrus = "0"
+    except OSError:
+        cirrus = None
+    add("cirrus", "Cirrus 固件件数", "6", cirrus, "核对固件目录")
+    try:
+        files = {f.name for f in fw.iterdir() if f.name in ("spk-music.txt", "rcv-music.txt") and f.is_file()}
+        fast = str(len(files))
+    except OSError:
+        fast = None
+    add("fast", "扬声器与听筒配置件数", "2", fast, "核对音频配置")
+    log = run("journalctl", "-b", "-u", "meizu-audio-route.service", "--no-pager",
+              "-g", "CSPL protection RUNNING", "-n", "1", "-o", "cat")
+    add("cspl", "本次启动音频保护记录", "RUNNING",
+        "RUNNING" if "CSPL protection RUNNING" in (log or "") else None,
+        "未见记录或日志受限，不代表音频实测结果")
+    states = {row["status"] for row in rows}
+    report["state"] = "fail" if "fail" in states else "unknown" if "unknown" in states else "pass"
+    return report
+
+
+def save(file, obj):
+    with tempfile.NamedTemporaryFile("w", dir=file.parent, delete=False) as tmp:
+        json.dump(obj, tmp, ensure_ascii=False)
+    os.replace(tmp.name, file)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--service", action="store_true")
+    if parser.parse_args().service:
+        directory = Path(os.environ["XDG_RUNTIME_DIR"])
+        with (directory / "meizu20-self-check.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file = directory / "meizu20-self-check.json"
+            save(file, check(progress=lambda obj: save(file, obj)))
+    else:
+        result = check()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])

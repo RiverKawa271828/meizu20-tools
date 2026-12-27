@@ -1,0 +1,9 @@
+[Unit]
+Description=Meizu 20 offline self-check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/meizu20-self-check --service
+TimeoutStartSec=35s
+UMask=0077
+NoNewPrivileges=yes

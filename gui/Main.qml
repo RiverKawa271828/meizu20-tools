@@ -26,6 +26,13 @@ Kirigami.ApplicationWindow {
 
 		FormCard.FormCard {
 			FormCard.FormButtonDelegate {
+				text: qsTr("整机自检")
+				description: qsTr("离线检查启动、软件包、服务与固件")
+				icon.name: "tools-report-bug"
+				onClicked: applicationWindow().pageStack.push(
+					Qt.resolvedUrl("SelfCheckPage.qml"))
+			}
+			FormCard.FormButtonDelegate {
 				text: qsTr("Light Show")
 				description: !ringctl ? "" : ringctl.bootMode === "off"
 					? qsTr("Boot LED animation off")
