@@ -7,7 +7,6 @@
 // methods at QML-load time (r6: TypeError of null).
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 
@@ -49,11 +48,12 @@ Kirigami.ApplicationWindow {
 				onClicked: applicationWindow().pageStack.push(
 					Qt.resolvedUrl("NetworkPage.qml"))
 			}
-			// Keep the other tools usable on systems without the optional Plasma plugin.
-			Loader {
-				Layout.fillWidth: true
-				source: Qt.resolvedUrl("NfcSwitch.qml")
-				visible: status === Loader.Ready
+			FormCard.FormButtonDelegate {
+				text: qsTr("NFC")
+				description: qsTr("NFC switch and scanning status")
+				icon.name: "preferences-system-network"
+				onClicked: applicationWindow().pageStack.push(
+					Qt.resolvedUrl("NfcPage.qml"))
 			}
 		}
 	}
