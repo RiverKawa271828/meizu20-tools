@@ -942,6 +942,98 @@ private:
 	QTimer *m_timer = nullptr;
 };
 
+#include "nfcreader.h"
+
+class NfcCtl : public QObject {
+	Q_OBJECT
+	Q_PROPERTY(QVariantMap card READ card NOTIFY changed)
+	Q_PROPERTY(QStringList records READ records NOTIFY changed)
+	Q_PROPERTY(bool failed READ failed NOTIFY changed)
+
+public:
+	NfcCtl() {
+		qDBusRegisterMetaType<NfcReader::Interfaces>();
+		qDBusRegisterMetaType<NfcReader::Objects>();
+		monitor.error = [this] { m_failed = true; emit changed(); };
+		monitor.found = [this](const NfcReader::Attributes &a) {
+			++generation;
+			m_failed = false;
+			tag = QString("/org/neard/nfc0/tag%1").arg(
+				NfcReader::number<quint32>(a.value(NFC_ATTR_TARGET_INDEX)));
+			m_card = NfcReader::identify(a);
+			m_records.clear();
+			emit changed();
+			readRecords();
+		};
+	}
+
+	QVariantMap card() const { return m_card; }
+	QStringList records() const { return m_records; }
+	bool failed() const { return m_failed; }
+
+	Q_INVOKABLE void observe(bool on) {
+		if (active == on)
+			return;
+		active = on;
+		auto bus = QDBusConnection::systemBus();
+		if (on) {
+			bus.connect("org.neard", "/", "org.freedesktop.DBus.ObjectManager",
+				"InterfacesAdded", this, SLOT(readRecords()));
+			monitor.start();
+		} else {
+			bus.disconnect("org.neard", "/", "org.freedesktop.DBus.ObjectManager",
+				"InterfacesAdded", this, SLOT(readRecords()));
+			monitor.stop();
+			++generation;
+			tag.clear();
+			m_card.clear();
+			m_records.clear();
+			m_failed = false;
+			emit changed();
+		}
+	}
+
+	Q_INVOKABLE void copyUid() {
+		const QString uid = m_card.value("uid").toString();
+		if (!uid.isEmpty())
+			QGuiApplication::clipboard()->setText(uid);
+	}
+
+signals:
+	void changed();
+
+private slots:
+	void readRecords() {
+		if (!active || tag.isEmpty())
+			return;
+		const auto msg = QDBusMessage::createMethodCall("org.neard", "/",
+			"org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
+		auto *watcher = new QDBusPendingCallWatcher(
+			QDBusConnection::systemBus().asyncCall(msg, 2000), this);
+		connect(watcher, &QDBusPendingCallWatcher::finished, this,
+			[this, id = generation](QDBusPendingCallWatcher *w) {
+				QDBusPendingReply<NfcReader::Objects> reply = *w;
+				w->deleteLater();
+				if (id != generation || reply.isError())
+					return;
+				const auto lines = NfcReader::records(reply.value(), tag);
+				if (!lines.isEmpty() && lines != m_records) {
+					m_records = lines;
+					emit changed();
+				}
+			});
+	}
+
+private:
+	NfcReader::Monitor monitor;
+	QVariantMap m_card;
+	QStringList m_records;
+	QString tag;
+	quint64 generation = 0;
+	bool active = false;
+	bool m_failed = false;
+};
+
 int main(int argc, char **argv) {
 	QGuiApplication app(argc, argv);
 	/* Headless diagnostic for the Network page: prints exactly what NetCtl
@@ -1016,6 +1108,7 @@ int main(int argc, char **argv) {
 			qmlPath = defaultQml;
 	}
 
+	NfcCtl nfc;
 	QQmlApplicationEngine engine;
 	RingCtl ctl;
 	GnssCtl gnss;
@@ -1025,6 +1118,7 @@ int main(int argc, char **argv) {
 	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
 	engine.rootContext()->setContextProperty(QStringLiteral("gnssctl"), &gnss);
 	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
+	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
 	engine.load(QUrl::fromLocalFile(qmlPath));
 	if (engine.rootObjects().isEmpty())
 		return 1;

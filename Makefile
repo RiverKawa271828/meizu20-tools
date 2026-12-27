@@ -30,7 +30,7 @@ $(BIN): $(SRC) $(HDR)
 $(SENSOR_BIN): src/ringlight-sensor.c
 	$(CC) $(CFLAGS) -o $@ src/ringlight-sensor.c $$(pkg-config --cflags --libs libssc) -lm
 
-gui: $(GUI_SRC)
+gui: $(GUI_SRC) gui/nfcreader.h
 	$(QT_MOC) gui/main.cpp -o main.moc
 	$(CXX) $(CXXFLAGS) -I. $(GUI_SRC) -o $(GUI_BIN) $(GUI_QT) $(GUI_LIBS)
 

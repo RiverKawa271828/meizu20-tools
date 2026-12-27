@@ -29,9 +29,23 @@ The C engine builds anywhere:
 make            # ringlight (dependency-free)
 ```
 
-The GUI needs Qt6 Quick/Qml, glib, libssc (+ moc from qt6-qtbase-dev); the
+The GUI needs Linux UAPI headers, Qt6 Quick/Qml/DBus, glib, libssc (+ moc from qt6-qtbase-dev); the
 full package build (three binaries + install layout) is the APKBUILD's
 job — see the pmaports fork (Plasma/Nura) and Marathon-Shell `packaging/packages/meizu20-tools/` (Marathon OS).
+
+## NFC on Plasma Mobile
+
+Open NFC before tapping a card. The page listens for Linux NFC target events
+on nfc0 and reads matching org.neard.Record objects. It displays the last
+identified card, including its UID when available. A cached target can be
+shown when opening the page with an active reader. It does not prove the
+card is still present. Leaving the page drops the in-memory result.
+Only an explicit Copy UID action sends the identifier to the clipboard.
+
+Text, links, smart posters and text vCards are displayed as plain text.
+A missing NDEF record does not imply an empty card. The toolbox never
+authenticates to Classic sectors or writes to a card. If polling stops,
+remove the card and toggle NFC off and on before the next tap.
 
 ## Releases
 
