@@ -209,19 +209,13 @@ FormCard.FormCardPage {
 			description: gnssctl.fix ? Math.round(gnssctl.alt) + " m" : "—"
 		}
 		FormCard.FormTextDelegate {
-			text: qsTr("Satellites")
+			text: qsTr("Satellites used")
 			description: gnssctl.fix && gnssctl.sats >= 0 ? String(gnssctl.sats) : "—"
 		}
 		FormCard.FormTextDelegate {
-			text: qsTr("Constellations")
-			// r45: live per-constellation counts from the modem's
-			// QMI LOC "GNSS SV info" indication (the engine is
-			// NMEA-less, so GGA alone cannot give this). Indoors
-			// the satellite list is still reported with SNR 0.0 —
-			// that is the environment, not a fault.
-			description: !gnssctl.gpsOn ? qsTr("— GPS off")
-				: gnssctl.svReady ? gnssctl.constellations
-				: qsTr("listening for satellite info…")
+			text: qsTr("Used by constellation")
+			description: gnssctl.fix && gnssctl.constellations.length > 0
+				? gnssctl.constellations : "—"
 		}
 		FormCard.FormTextDelegate {
 			text: qsTr("HDOP")

@@ -351,14 +351,13 @@ Flickable {
 					value: gnssctl.fix ? Math.round(gnssctl.alt) + " m" : "—"
 				}
 				KeyValueRow {
-					label: qsTr("Satellites")
+					label: qsTr("Satellites used")
 					value: gnssctl.fix && gnssctl.sats >= 0 ? String(gnssctl.sats) : "—"
 				}
 				KeyValueRow {
-					label: qsTr("Constellations")
-					value: !gnssctl.gpsOn ? qsTr("— GPS off")
-						: gnssctl.svReady ? gnssctl.constellations
-						: qsTr("listening for satellite info…")
+					label: qsTr("Used by constellation")
+					value: gnssctl.fix && gnssctl.constellations.length > 0
+						? gnssctl.constellations : "—"
 				}
 				KeyValueRow {
 					label: qsTr("HDOP")

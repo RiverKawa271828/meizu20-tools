@@ -38,14 +38,10 @@ extern "C" {
 #include <libssc-sensor-accelerometer.h>
 #include <libssc-sensor-magnetometer.h>
 }
-#include "svqmi.h" /* plain C, own extern "C" guard: raw AF_QIPCRTR QMI
- * LOC side-channel for the BeiDou piggyback (libqmi's typed API can't
- * express the 48-bit stock event mask — see svqmi.h) */
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QCoreApplication>
-#include <QSocketNotifier>
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -245,6 +241,7 @@ struct NmeaFix {
 	double alt = 0.0;
 	double hdop = 0.0;
 	int sats = -1;
+	QString constellations;
 };
 
 static double nmea_deg(const QString &val, const QString &hemi) {
@@ -264,16 +261,41 @@ static NmeaFix parse_nmea(const QString &nmea) {
 	NmeaFix fix;
 	static const QRegularExpression sep(QStringLiteral("\r\n|\n|\r"));
 	const QStringList lines = nmea.split(sep, Qt::SkipEmptyParts);
+	QString fixTime, svTime;
+	QStringList parts;
+	int total = 0;
 	for (const QString &line : lines) {
 		if (!line.startsWith(QLatin1Char('$')))
 			continue;
 		const QStringList f = line.mid(1).split(QLatin1Char(','));
+		// MM caches each sentence independently and may return them in either order.
+		if (f.at(0) == QLatin1String("PNURA") && f.size() == 10) {
+			const QStringList names = {QStringLiteral("GPS"), QStringLiteral("GLONASS"),
+				QStringLiteral("北斗"), QStringLiteral("Galileo"), QStringLiteral("QZSS"),
+				QStringLiteral("SBAS"), QStringLiteral("NavIC"), QStringLiteral("Other")};
+			svTime = f.at(1);
+			parts.clear();
+			total = 0;
+			for (int i = 0; i < names.size(); ++i) {
+				bool ok = false;
+				int n = f.at(i + 2).section(QLatin1Char('*'), 0, 0).toInt(&ok);
+				if (!ok || n < 0 || n > 99) {
+					svTime.clear();
+					break;
+				}
+				total += n;
+				if (n)
+					parts << QStringLiteral("%1 %2").arg(names.at(i)).arg(n);
+			}
+			continue;
+		}
 		if (f.size() < 10 || !f.at(0).endsWith(QLatin1String("GGA")))
 			continue;
 		if (f.at(6).toInt() <= 0) { /* 0 = no fix */
 			fix = NmeaFix();
 			continue;
 		}
+		fixTime = f.at(1);
 		fix.valid = true;
 		fix.lat = nmea_deg(f.at(2), f.at(3));
 		fix.lon = nmea_deg(f.at(4), f.at(5));
@@ -283,6 +305,8 @@ static NmeaFix parse_nmea(const QString &nmea) {
 		fix.hdop = f.at(8).toDouble();
 		fix.alt = f.at(9).toDouble();
 	}
+	if (fix.valid && !svTime.isEmpty() && svTime == fixTime && total == fix.sats)
+		fix.constellations = parts.join(QStringLiteral(" · "));
 	return fix;
 }
 
@@ -311,13 +335,11 @@ class GnssCtl : public QObject {
 	Q_PROPERTY(double hdop MEMBER m_hdop NOTIFY posChanged)
 	Q_PROPERTY(int sats MEMBER m_sats NOTIFY posChanged)
 	Q_PROPERTY(QString updated MEMBER m_updated NOTIFY posChanged)
-	Q_PROPERTY(QString constellations MEMBER m_constellations NOTIFY svChanged)
-	Q_PROPERTY(bool svReady MEMBER m_svReady NOTIFY svChanged)
+	Q_PROPERTY(QString constellations MEMBER m_constellations NOTIFY posChanged)
 public:
 	using QObject::QObject;
 	~GnssCtl() override {
 		stopCompass();
-		svStop();
 	}
 	/* called once from main(): load the persisted switch (default on) */
 	void load_pref() {
@@ -332,8 +354,6 @@ public:
 		startCompass();
 		m_modemPath = modemPath();
 		applyGps(m_gpsOn);
-		if (m_gpsOn)
-			svStart();
 		if (!m_poll) {
 			m_poll = new QTimer(this);
 			m_poll->setInterval(1000);
@@ -344,7 +364,6 @@ public:
 	}
 	Q_INVOKABLE void pageClosed() {
 		stopCompass();
-		svStop();
 		if (m_poll)
 			m_poll->stop();
 		clearFix();
@@ -360,10 +379,6 @@ public:
 		s.setValue(QStringLiteral("gps/enabled"), on);
 		emit gpsOnChanged();
 		applyGps(on);
-		if (on)
-			svStart();
-		else
-			svStop();
 		if (!on)
 			clearFix();
 		pollPosition();
@@ -375,7 +390,6 @@ signals:
 	void tiltChanged();
 	void noticeChanged();
 	void posChanged();
-	void svChanged();
 
 private:
 	void setNotice(const QString &text) {
@@ -390,6 +404,7 @@ private:
 		m_fix = false;
 		m_lat = m_lon = m_alt = m_hdop = 0.0;
 		m_sats = -1;
+		m_constellations.clear();
 		m_updated.clear();
 		emit posChanged();
 	}
@@ -528,6 +543,7 @@ private:
 		m_alt = fix.alt;
 		m_hdop = fix.hdop;
 		m_sats = fix.sats;
+		m_constellations = fix.constellations;
 		m_updated = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
 		emit posChanged();
 	}
@@ -685,90 +701,6 @@ private:
 		m_retry->start();
 		tryOpenCompass();
 	}
-	/* ---- BeiDou piggyback: raw AF_QIPCRTR QMI LOC SV info (r49) ----
-	 * The modem's LOC engine is NMEA-less: only GP-talker GGA/RMC reach
-	 * ModemManager, so per-constellation counts come from the "GNSS SV
-	 * info" indication (0x25).  libqmi can't open that gate: its wire
-	 * mask is 8 bytes but the typed API writes it from a 32-bit enum,
-	 * so the stock upper-word bits (0x71220 family) are unreachable
-	 * (measured 2026-12-06: NURA + low-32 mask gives position reports,
-	 * never SV info; the raw 48-bit stock mask gives SV records).
-	 * svqmi.c therefore speaks QRTR/QMI directly: AFW client named
-	 * "NURA" (unique identity is the indication-delivery key — MM owns
-	 * "MHAL" and same-name registrants starve) + the stock 48-bit
-	 * mask, MSB + periodic session beside MM's own client (two
-	 * sessions = stock shape; engine ownership stays with the GPS
-	 * switch above).  Constellation enum: GPS=1 Galileo=2 SBAS=3
-	 * COMPASS=4(BeiDou) GLONASS=5.  SNR 0.0 everywhere = indoor
-	 * signature (environment, not a bug). */
-	void svStart() {
-		if (m_svFd >= 0)
-			return;
-		m_svFd = svqmi_open("NURA", &GnssCtl::sv_report, this,
-			&GnssCtl::sv_log, this);
-		if (m_svFd < 0) {
-			g_message("svinfo: svqmi_open failed: %s",
-				g_strerror(-m_svFd));
-			m_svFd = -1;
-			return;
-		}
-		auto *nt = new QSocketNotifier(m_svFd,
-			QSocketNotifier::Read, this);
-		connect(nt, &QSocketNotifier::activated, this,
-			[this] { svqmi_drain(m_svFd); });
-		m_svNotifier = nt;
-	}
-	void svStop() {
-		if (m_svNotifier) {
-			m_svNotifier->setEnabled(false);
-			m_svNotifier->deleteLater();
-			m_svNotifier = nullptr;
-		}
-		if (m_svFd >= 0) {
-			svqmi_stop(m_svFd);
-			m_svFd = -1;
-		}
-		m_svReady = false;
-		m_constellations.clear();
-		emit svChanged();
-	}
-	/* svqmi callbacks land on the GUI thread (socket notifier) and fold
-	 * into the same Constellations row the libqmi client used to feed */
-	void onSvReport(const struct svqmi_report *r) {
-		QStringList parts;
-		if (r->gps)
-			parts << QStringLiteral("GPS %1").arg(r->gps);
-		if (r->glo)
-			parts << QStringLiteral("GLONASS %1").arg(r->glo);
-		if (r->bds)
-			parts << QStringLiteral("BeiDou %1").arg(r->bds);
-		if (r->gal)
-			parts << QStringLiteral("Galileo %1").arg(r->gal);
-		if (r->sbas)
-			parts << QStringLiteral("SBAS %1").arg(r->sbas);
-		if (r->other)
-			parts << QStringLiteral("+%1").arg(r->other);
-		if (parts.isEmpty()) {
-			m_constellations =
-				QStringLiteral("no satellites in view");
-		} else {
-			QString s = parts.join(QStringLiteral(" · "));
-			if (r->max_snr > 0.0f)
-				s += QStringLiteral(" · max %1 dBHz")
-					.arg((int)r->max_snr);
-			else
-				s += QStringLiteral(" · SNR 0 (indoors)");
-			m_constellations = s;
-		}
-		m_svReady = true;
-		emit svChanged();
-	}
-	static void sv_report(void *ud, const struct svqmi_report *r) {
-		static_cast<GnssCtl *>(ud)->onSvReport(r);
-	}
-	static void sv_log(void *ud, const char *line) {
-		g_message("svinfo: %s", line);
-	}
 	void stopCompass() {
 		if (m_retry) {
 			m_retry->stop();
@@ -833,11 +765,7 @@ private:
 	QTimer *m_poll = nullptr;
 	QTimer *m_pump = nullptr;      /* GLib context pump */
 	QTimer *m_retry = nullptr;     /* SSC open retry */
-	/* BeiDou piggyback (raw QMI LOC SV info, see svqmi.c) */
-	int m_svFd = -1;
-	QSocketNotifier *m_svNotifier = nullptr;
 	QString m_constellations;
-	bool m_svReady = false;
 };
 
 /* Network details page data source (r35, 2026-12-01).  Read-only view of the
