@@ -9,20 +9,27 @@ static void run(void);
 
 const effect_t eff_flow = { "flow", "comet head + tapering 2-lamp tail + dark gap (60ms)", run };
 
-/* contrast profile (user round 135+2): head 2x brightness, two-lamp dim tail,
- * THREE fully-dark lamps as separator — the dark gap is what makes the comet
- * read as motion instead of "everything slightly glowing". */
-static const int PROF[RING_N] = { 3, 2, 1, 0, 0, 0 };
+/* Columns start at the current head and run backwards around the ring.
+ * Transfer one level to the leading lamp every 20 ms, taking it from
+ * the tail tip, head, then inner tail. Each frame totals six levels.
+ * The next rotated keyframe completes the transfer (2,1,0,0,0,3). */
+static const int profile[][RING_N] = {
+	{ 3, 2, 1, 0, 0, 0 },
+	{ 3, 2, 0, 0, 0, 1 },
+	{ 2, 2, 0, 0, 0, 2 },
+};
 
 static void run(void) {
-	fprintf(stderr, "ringlight: flow, 60ms/step, head=3 tail=2/1 gap=3\n");
+	fprintf(stderr, "ringlight: flow, 3 frames/step, 60ms/step\n");
+	long long deadline = now_us();
 	int codes[RING_N];
-	int head = 0;
-	while (!ringlight_should_stop()) {
-		for (int i = 0; i < RING_N; i++)
-			codes[i] = PROF[(head - i + RING_N) % RING_N];
-		sinks_apply(codes);
-		sleep_hybrid(now_us() + 60000LL);
-		head = (head + 1) % RING_N;
+	for (int head = 0; !ringlight_should_stop(); head = (head + 1) % RING_N) {
+		for (int frame = 0; frame < 3; frame++) {
+			for (int i = 0; i < RING_N; i++)
+				codes[i] = profile[frame][(head - i + RING_N) % RING_N];
+			sinks_apply(codes);
+			if (!wait_frame(&deadline, 20000) || ringlight_should_stop())
+				return;
+		}
 	}
 }

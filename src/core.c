@@ -9,6 +9,7 @@
 #include "core.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,30 @@ long long now_us(void) {
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (long long)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
+
+/* Include I2C time in the frame budget. After a stall, restart the clock
+ * instead of issuing a burst of overdue frames. */
+int wait_frame(long long *deadline, int period_us) {
+	*deadline += period_us;
+	long long now = now_us();
+	if (*deadline <= now)
+		*deadline = now + period_us;
+	struct timespec ts = {
+		.tv_sec = *deadline / 1000000,
+		.tv_nsec = (*deadline % 1000000) * 1000,
+	};
+	while (!ringlight_should_stop()) {
+		int err = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+		if (!err)
+			return 1;
+		if (err != EINTR) {
+			fprintf(stderr, "ringlight: clock_nanosleep: %s\n", strerror(err));
+			return 0;
+		}
+	}
+	return 0;
+}
+
 void sleep_hybrid(long long target) {
 	long long r = target - now_us();
 	if (r > 3000)

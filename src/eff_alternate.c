@@ -17,14 +17,14 @@ static void run(void) {
 	const int phase_ms = 400;
 	fprintf(stderr, "ringlight: alternate level=%d phase=%dms\n", level, phase_ms);
 
-	while (!ringlight_should_stop()) {
+	long long deadline = now_us();
+	for (int phase = 0; !ringlight_should_stop(); phase ^= 1) {
 		int c[RING_N];
-		for (int phase = 0; phase < 2 && !ringlight_should_stop(); phase++) {
-			for (int i = 0; i < RING_N; i++)
-				c[i] = ((i % 2) == phase) ? level : 0;
-			sinks_apply(c);
-			sleep_spin(now_us() + phase_ms * 1000LL);
-		}
+		for (int i = 0; i < RING_N; i++)
+			c[i] = ((i % 2) == phase) ? level : 0;
+		sinks_apply(c);
+		if (!wait_frame(&deadline, phase_ms * 1000))
+			break;
 	}
 	sinks_clear();
 }
