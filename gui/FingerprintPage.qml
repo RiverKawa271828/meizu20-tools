@@ -23,10 +23,20 @@ Kirigami.ScrollablePage {
 	property string hint: ""
 	property bool retry: false
 
+	property bool unlocking: fingerprint.unlockEnabled()
+	property bool switching: false
+
 	Component.onCompleted: fingerprint.refresh()
 	Component.onDestruction: if (busy && fingerprint) fingerprint.cancel()
 	Connections {
 		target: fingerprint
+		function onToggleFinished(success) {
+			page.unlocking = fingerprint.unlockEnabled()
+			unlockSwitch.checked = page.unlocking
+			page.switching = false
+			page.message = success ? qsTr("Applies the next time you lock the screen.")
+				: qsTr("Could not change fingerprint unlock.")
+		}
 		function onListed(ok, fingers) {
 			page.ready = ok
 			page.saved = fingers
@@ -46,8 +56,20 @@ Kirigami.ScrollablePage {
 	}
 	ColumnLayout {
 		spacing: Kirigami.Units.largeSpacing
+		Controls.SwitchDelegate {
+			id: unlockSwitch
+			Layout.fillWidth: true
+			text: qsTr("Fingerprint unlock")
+			checked: page.unlocking
+			enabled: !page.switching && !page.busy
+			onClicked: {
+				page.switching = true
+				fingerprint.setUnlockEnabled(!page.unlocking)
+			}
+		}
 		Controls.Label {
-			text: qsTr("Choose a finger to unlock the screen. Confirm your password, then press the ring.")
+			text: !page.unlocking ? qsTr("Use your PIN or password to unlock. Saved fingerprints are kept.")
+				: qsTr("Choose a finger to unlock the screen. Confirm your password, then press the ring.")
 			wrapMode: Text.Wrap
 			Layout.fillWidth: true
 		}
@@ -66,7 +88,7 @@ Kirigami.ScrollablePage {
 				Layout.fillWidth: true
 				text: enrolled ? qsTr("%1 · Enrolled").arg(modelData) : modelData
 				icon.name: enrolled ? "dialog-ok" : "list-add"
-				enabled: page.ready && !enrolled && page.saved.length < 5
+				enabled: page.unlocking && !page.switching && page.ready && !enrolled && page.saved.length < 5
 				onClicked: {
 					page.steps = 0
 					page.retry = page.cancelling = page.ready = false

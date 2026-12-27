@@ -4,8 +4,8 @@
  "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
 <policyconfig>
   <action id="org.meizu20.tools.fingerprint">
-    <description>Enroll a fingerprint for screen unlock</description>
-    <message>Confirm your password to add a fingerprint</message>
+    <description>Manage fingerprint unlock</description>
+    <message>Confirm your password to change fingerprint settings</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

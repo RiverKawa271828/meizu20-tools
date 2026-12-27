@@ -32,6 +32,34 @@ hal_conf=${MARATHON_FP_HAL_CONF:-/etc/marathon-fingerprint/hal.conf}
 export LC_ALL=C
 
 case ${1:-} in
+enable|disable)
+	[ $# = 1 ] || die 2 "unexpected argument"
+	set -e
+	denied=/etc/security/meizu20-fingerprint-disabled
+	pam=/etc/pam.d/kde-fingerprint
+	exec 9>/run/meizu20-fingerprint.lock
+	flock -x 9
+	# Restrict only the fingerprint worker. Keep the regular KDE PIN stack independent.
+	guard="auth requisite pam_listfile.so item=user sense=deny file=$denied onerr=fail"
+	grep -E '^auth[[:space:]]+required[[:space:]]+pam_fprintd[.]so$' "$pam" >/dev/null ||
+		die 1 "unexpected KDE fingerprint stack"
+	tmp=$(mktemp "$denied.XXXXXX")
+	trap 'rm -f "$tmp"' EXIT
+	if [ -f "$denied" ]; then
+		awk -v user="$user" '$0 != user' "$denied" > "$tmp"
+	fi
+	if [ "$1" = disable ]; then
+		echo "$user" >> "$tmp"
+	fi
+	chmod 644 "$tmp"
+	mv "$tmp" "$denied"
+	if ! grep -Fx "$guard" "$pam" >/dev/null; then
+		tmp=$(mktemp "$pam.XXXXXX")
+		awk -v guard="$guard" '/^auth[[:space:]]/ && !added {print guard; added=1} {print}' "$pam" > "$tmp"
+		chmod 644 "$tmp"
+		mv "$tmp" "$pam"
+	fi
+	;;
 enroll)
 	[ $# = 2 ] || die 2 "usage: enroll FINGER"
 	finger "$2"
@@ -116,6 +144,6 @@ enroll)
 	[ "$status" = 0 ] || exit 1
 	;;
 *)
-	die 2 "usage: enroll FINGER"
+	die 2 "usage: enable | disable | enroll FINGER"
 	;;
 esac

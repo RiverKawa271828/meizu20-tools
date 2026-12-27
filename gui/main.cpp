@@ -953,6 +953,12 @@ class FingerprintCtl : public QObject {
 	Q_OBJECT
 public:
 	FingerprintCtl() {
+		connect(&toggle, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+			emit toggleFinished(status == QProcess::NormalExit && code == 0);
+		});
+		connect(&toggle, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+			if (error == QProcess::FailedToStart) emit toggleFinished(false);
+		});
 		connect(&proc, &QProcess::readyReadStandardOutput, this, &FingerprintCtl::readLines);
 		connect(&proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
 			readLines();
@@ -971,6 +977,17 @@ public:
 	~FingerprintCtl() override {
 		cancel();
 		if (proc.state() != QProcess::NotRunning) proc.waitForFinished(1500);
+	}
+	Q_INVOKABLE bool unlockEnabled() const {
+		QFile denied("/etc/security/meizu20-fingerprint-disabled");
+		if (!denied.exists()) return true;
+		if (!denied.open(QIODevice::ReadOnly)) return false;
+		return !denied.readAll().split('\n').contains(qgetenv("USER"));
+	}
+	Q_INVOKABLE void setUnlockEnabled(bool enabled) {
+		if (toggle.state() != QProcess::NotRunning) return;
+		toggle.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-fingerprint",
+			enabled ? QStringLiteral("enable") : QStringLiteral("disable")});
 	}
 	Q_INVOKABLE void refresh() {
 		if (proc.state() != QProcess::NotRunning) return;
@@ -997,6 +1014,7 @@ public:
 		if (!listing) proc.closeWriteChannel();
 	}
 signals:
+	void toggleFinished(bool success);
 	void listed(bool ok, const QStringList &fingers);
 	void result(const QString &line);
 	void finished(bool success);
@@ -1014,6 +1032,7 @@ private:
 			}
 		}
 	}
+	QProcess toggle;
 	QProcess proc;
 	bool listing = true;
 	bool deviceFound = false;
