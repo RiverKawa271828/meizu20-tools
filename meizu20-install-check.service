@@ -1,9 +1,0 @@
-[Unit]
-Description=Meizu 20 installation acceptance
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/meizu20-self-check --service --install
-TimeoutStartSec=35s
-UMask=0077
-NoNewPrivileges=yes

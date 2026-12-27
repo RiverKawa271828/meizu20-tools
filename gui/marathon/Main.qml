@@ -100,7 +100,7 @@ ApplicationWindow {
 			readonly property var entries: [
 				{
 					title: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check",
-					desc: Qt.locale().name.startsWith("zh") ? "日常自检与装机验收" : "Daily checks and installation verification",
+					desc: Qt.locale().name.startsWith("zh") ? "一键检查系统与硬件" : "Check system and hardware offline",
 					badge: "CHK",
 					page: "SelfCheckView.qml"
 				},

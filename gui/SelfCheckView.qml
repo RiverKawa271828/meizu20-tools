@@ -10,15 +10,12 @@ Flickable {
     property bool zh: Qt.locale().name.startsWith("zh")
     property bool copied: false
     readonly property string pageTitle: tr2("整机自检", "Device self-check")
-    readonly property bool ready: selfCheck && typeof selfCheck.selectMode === "function"
+    readonly property bool ready: selfCheck && typeof selfCheck.needsAuth === "boolean"
     readonly property bool busy: ready && selfCheck.busy
-    readonly property bool strict: ready && selfCheck.strict
     readonly property var result: ready ? selfCheck.report : ({})
     readonly property var rows: result.rows || []
     readonly property var labels: zh ? ({"pass":"通过","fail":"失败","unknown":"无法判定","skip":"不适用"})
                                      : ({"pass":"Pass","fail":"Fail","unknown":"Unknown","skip":"N/A"})
-    readonly property string mode: strict ? tr2("装机验收", "Installation verification") : tr2("日常自检", "Daily check")
-    readonly property string current: strict ? word(result.build) || "" : mode
     readonly property bool marathon: page.StackView.view !== null
     readonly property color ink: marathon ? "#f2f4f8" : palette.text
     readonly property color faint: Qt.alpha(ink, 0.72)
@@ -32,13 +29,12 @@ Flickable {
     function word(value) { return Words.translate(value, zh) }
     function count(status) { return rows.filter(row => row.status === status).length }
     function summary() {
-        let lines = [mode + (strict ? " · " + current : "") + " · " + result.date]
+        let lines = [pageTitle + " · " + result.date]
         for (let row of rows)
             lines.push(labels[row.status] + " · " + word(row.name) + " · " + word(row.actual)
                        + " / " + word(row.expected))
         return lines.join("\n")
     }
-    Component.onCompleted: if (ready && !busy) selfCheck.selectMode(false)
 
     component Line: Label {
         Layout.fillWidth: true
@@ -75,7 +71,7 @@ Flickable {
         width: page.width - 32
         spacing: 10
         RowLayout {
-            Line { text: page.mode; font.bold: true; font.pixelSize: 19 }
+            Line { text: page.tr2("离线检查", "Offline check"); font.bold: true; font.pixelSize: 19 }
             ActionButton {
                 Layout.fillWidth: false
                 Layout.preferredWidth: 88
@@ -86,28 +82,20 @@ Flickable {
         Line {
             color: page.faint
             text: !page.ready ? page.tr2("请重新打开工具箱以加载新版。", "Reopen the toolbox to load the update.")
-                : page.strict && selfCheck.canVerify ? page.tr2("开始时统一授权，核对装机清单和受限文件。", "Authorize once at the start to check the installation baseline and protected files.")
-                : page.strict ? page.tr2("严格比对随包提供的装机清单。", "Compare exact package versions against the installation baseline.")
-                : page.tr2("检查当前系统、依赖和硬件，不限定软件包版本。", "Check compatibility, services and hardware without pinning package versions.")
-        }
-        ActionButton {
-            enabled: page.ready && !page.busy
-            text: page.strict ? page.tr2("切换到日常自检", "Switch to daily check")
-                              : page.tr2("切换到装机验收", "Switch to installation verification")
-            onClicked: { page.copied = false; selfCheck.selectMode(!page.strict) }
+                : selfCheck.needsAuth ? page.tr2("开始时授权一次，检查系统兼容性、服务和硬件。不会修改设置。", "Authorize once to check system compatibility, services and hardware. Settings stay unchanged.")
+                : page.tr2("检查系统兼容性、服务和硬件，权限不足的项目单独标明。", "Check compatibility, services and hardware. Restricted checks are marked separately.")
         }
         ActionButton {
             enabled: page.ready && !page.busy
             highlighted: true
             text: page.busy ? (selfCheck.authorizing ? page.tr2("等待授权…", "Waiting for authorization…")
                 : page.tr2("检查中 · ", "Checking · ") + page.rows.length)
-                : page.strict && page.ready && selfCheck.canVerify ? page.tr2("授权并验收", "Authorize and verify")
                 : page.rows.length ? page.tr2("重新检查", "Run again") : page.tr2("开始自检", "Start check")
             onClicked: { page.copied = false; selfCheck.start() }
         }
         Line {
-            visible: page.strict && page.ready && selfCheck.authorizationFailed && !page.busy
-            text: page.tr2("验收未完成。授权已取消或检查失败，请重试。", "Verification incomplete. Authorization was cancelled or the check failed. Try again.")
+            visible: page.ready && selfCheck.authorizationFailed && !page.busy
+            text: page.tr2("自检未完成。授权已取消或检查失败，请重试。", "Check incomplete. Authorization was cancelled or the check failed. Try again.")
         }
         Line {
             visible: !page.busy && (page.rows.length > 0 || page.result.state === "error")
@@ -119,7 +107,7 @@ Flickable {
         }
         Line {
             visible: page.rows.length > 0
-            text: page.current + " · " + (page.result.date || "") + "\n"
+            text: (page.result.date || "") + "\n"
                 + ["pass","fail","unknown","skip"].map(k => page.labels[k] + " " + page.count(k)).join("  ·  ")
         }
         ActionButton {
@@ -150,8 +138,6 @@ Flickable {
                         id: entry
                         required property var modelData
                         property bool expanded: false
-                        readonly property bool restricted: modelData.id === "exe" && modelData.status === "unknown"
-                        readonly property bool canVerify: restricted && !page.strict && page.ready && selfCheck.canVerify
                         Layout.fillWidth: true
                         enabled: !page.busy
                         text: page.labels[modelData.status] + " · " + page.word(modelData.name)
@@ -164,18 +150,12 @@ Flickable {
                             Line {
                                 color: page.faint
                                 visible: text.length > 0
-                                text: entry.canVerify ? (selfCheck.authorizationFailed
-                                    ? page.tr2("未完成授权核验，点按重试", "Verification incomplete. Tap to retry.")
-                                    : page.tr2("点按授权，仅核对 IIO 程序文件", "Tap to authorize an IIO file comparison only"))
-                                    : entry.expanded ? page.tr2("期望 ", "Expected: ") + page.word(entry.modelData.expected)
+                                text: entry.expanded ? page.tr2("期望 ", "Expected: ") + page.word(entry.modelData.expected)
                                         + "\n" + page.tr2("实测 ", "Actual: ") + page.word(entry.modelData.actual)
                                     : page.word(entry.modelData.reason)
                             }
                         }
-                        onClicked: {
-                            if (canVerify) { page.copied = false; selfCheck.verifyIio() }
-                            else expanded = !expanded
-                        }
+                        onClicked: expanded = !expanded
                     }
                 }
             }

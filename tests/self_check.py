@@ -16,8 +16,8 @@ class Checks(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.versions = dict.fromkeys(m["PACKAGES"], "1-r2")
-        self.base = self.write(m["BASE"], json.dumps(dict(schema=1, build="test",
-            target="meizu-meizu20/nura", packages=self.versions)))
+        self.write("/proc/sys/kernel/osrelease", "7.4.0")
+        self.write("/usr/lib/modules/7.4.0/modules.dep", "test.ko:")
         self.db = dict(self.versions, libqmi="1.38.0_git20261115-r0")
         self.db.update(dict.fromkeys(["iio-sensor-proxy-systemd", "iio-sensor-proxy-udev",
                                      "plasma-mobile", "gst-plugins-good"], "1-r1"))
@@ -43,13 +43,13 @@ class Checks(unittest.TestCase):
         p.write_text(data)
         return p
 
-    def check(self, strict=True):
+    def check(self):
         self.write("/lib/apk/db/installed", "".join(f"P:{p}\nV:{v}\n" + ("F:usr/lib/modules/7.4.0\n" if p == "linux-meizu-meizu20" else "") + "\n" for p, v in self.db.items()))
         def run(*args):
             return next(self.answers[a] for a in args if a in self.answers)
         with patch.dict(m["check"].__globals__, hardware=lambda *args: None,
                         qmi_compatible=lambda d: True):
-            report = m["check"](self.root, run, strict=strict)
+            report = m["check"](self.root, run)
         self.assertNotIn("private", json.dumps(report))
         self.rows = {r["id"]: r["status"] for r in report["rows"]}
         self.assertEqual(len(self.rows), len(report["rows"]))
@@ -69,14 +69,13 @@ class Checks(unittest.TestCase):
         self.write("/proc/cmdline", "nura.boot=10")
         self.answers["NFailedUnits"] = "1"
         self.assertEqual(self.check()["state"], "fail")
-        for p in ("meizu20-tools", "libcamera", "boot", "failed"):
+        for p in ("libcamera", "boot", "failed"):
             self.assertEqual(self.rows[p], "fail")
 
-    def test_no_baseline(self):
-        self.base.unlink()
-        self.assertEqual(self.check()["state"], "unknown")
-        self.assertEqual(self.rows["boot"], "pass")
-        self.assertEqual(self.rows["kernel"], "unknown")
+    def test_unpinned(self):
+        self.db["meizu20-tools"] = "9.0-r999"
+        self.db["libcamera"] = "2.0-r1"
+        self.assertEqual(self.check()["state"], "pass")
 
     def test_incomplete(self):
         self.answers.update(journalctl=None, ActiveState="activating", NFailedUnits="")
@@ -91,18 +90,16 @@ class Checks(unittest.TestCase):
         self.write("/proc/sys/kernel/osrelease", "7.4.0")
         index = self.write("/usr/lib/modules/7.4.0/modules.dep", "test.ko:")
         self.db["meizu20-tools"] = "2.0-r99"
-        self.assertEqual(self.check()["state"], "fail")
-        self.base.unlink()
-        self.assertEqual(self.check(False)["state"], "pass")
+        self.assertEqual(self.check()["state"], "pass")
         self.db["linux-meizu-meizu20"] = "7.4-r8"
         self.write("/proc/sys/kernel/version", "#9 SMP")
-        self.assertEqual(self.check(False)["state"], "pass")
+        self.assertEqual(self.check()["state"], "pass")
         index.unlink()
-        self.assertEqual(self.check(False)["state"], "fail")
+        self.assertEqual(self.check()["state"], "fail")
         self.assertEqual(self.rows["modules"], "fail")
         self.write("/proc/sys/kernel/version", "#3 SMP")
         del self.db["libcamera"]
-        self.check(False)
+        self.check()
         self.assertEqual(self.rows["kernel"], "fail")
         self.assertEqual(self.rows["libcamera"], "fail")
 
@@ -110,8 +107,6 @@ class Checks(unittest.TestCase):
         self.write("/usr/share/ringlight/self-check-marathon")
         self.write("/proc/cmdline", "marathon.boot=1")
         self.db = dict.fromkeys(m["MARATHON_PACKAGES"], "1-r2")
-        self.base.write_text(json.dumps(dict(schema=1, build="marathon",
-            target="meizu-meizu20/marathon", packages=self.db)))
         self.db.update(dict.fromkeys(["libqmi", "iio-sensor-proxy-meizu20-systemd",
                                      "iio-sensor-proxy-meizu20-udev"], "1-r1"))
         self.assertEqual(self.check()["state"], "pass")

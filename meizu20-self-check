@@ -22,7 +22,7 @@ tqftpserv-meizu20 gst-iris-meizu20""".split()
 OPTIONAL = {"neardevil": "plasma-mobile", "gst-iris-meizu20": "gst-plugins-good"}
 UNITS = ["ModemManager", "iio-sensor-proxy", "meizu-audio-route", "ringlight-sensor", "meizu-wowlan"]
 VERSION = r"[0-9][A-Za-z0-9._+~-]{0,79}-r[0-9]+"
-BASE = "/usr/share/ringlight/self-check.json"
+
 
 
 def read(path):
@@ -30,21 +30,6 @@ def read(path):
         return Path(path).read_text().strip()
     except (OSError, UnicodeError):
         return None
-
-
-def baseline(data, marathon=False):
-    target = "meizu-meizu20/marathon" if marathon else "meizu-meizu20/nura"
-    try:
-        obj = json.loads(data)
-        versions = obj["packages"]
-        if (obj["schema"] == 1 and obj["target"] == target
-                and re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}", obj["build"])
-                and isinstance(versions, dict)
-                and all(re.fullmatch(VERSION, versions[p]) for p in (MARATHON_PACKAGES if marathon else PACKAGES))):
-            return obj["build"], versions
-    except (ValueError, KeyError, TypeError):
-        pass
-    return "无有效基线", {}
 
 
 def installed(data):
@@ -137,16 +122,15 @@ def qmi_compatible(directory):
         return None
 
 
-def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False):
+def check(root=Path("/"), run=command, progress=lambda _: None):
     def path(name):
         return root / name.lstrip("/")
 
     marathon = path("/usr/share/ringlight/self-check-marathon").exists()
     packages = MARATHON_PACKAGES if marathon else PACKAGES
-    build, versions = baseline(read(path(BASE)), marathon) if strict else ("Daily", {})
     rows = []
     group = 0
-    report = dict(schema=3, mode="install" if strict else "daily", build=build, rows=rows, run=str(uuid.uuid4()),
+    report = dict(schema=4, rows=rows, run=str(uuid.uuid4()),
                   boot=read(path("/proc/sys/kernel/random/boot_id")), state="running",
                   date=time.strftime("%Y-%m-%d %H:%M:%S"))
 
@@ -164,27 +148,26 @@ def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False)
     kernel = re.search(r"#(\d+)\b", read(path("/proc/sys/kernel/version")) or "")
     raw = read(path("/lib/apk/db/installed"))
     db = installed(raw)
-    package = (versions if strict else db or {}).get(PACKAGES[0], "")
+    package = (db or {}).get(PACKAGES[0], "")
     revision = re.fullmatch(VERSION, package)
     want = "#" + str(int(package.split("-r")[-1]) + 1) if revision else None
     add("kernel", "内核代际", want, kernel[0] if kernel else None,
-        "缺少版本基线" if strict and not versions else "核对启动镜像与内核包")
-    if not strict:
-        release = read(path("/proc/sys/kernel/osrelease"))
-        match = None
-        if db and re.fullmatch(r"[0-9][a-zA-Z0-9._+-]*", release or ""):
-            directory = "usr/lib/modules/" + release
-            owner = next((block for block in raw.split("\n\n")
-                          if "\nP:" + PACKAGES[0] + "\n" in "\n" + block), "")
-            try:
-                index = path(directory + "/modules.dep")
-                match = "F:" + directory in owner.splitlines() and index.stat().st_size > 0
-            except FileNotFoundError:
-                match = False
-            except OSError:
-                pass
-        add("modules", "运行内核模块目录", "匹配", None if match is None else
-            "匹配" if match else "不匹配", "检查内核包和模块索引")
+        "核对启动镜像与内核包")
+    release = read(path("/proc/sys/kernel/osrelease"))
+    match = None
+    if db and re.fullmatch(r"[0-9][a-zA-Z0-9._+-]*", release or ""):
+        directory = "usr/lib/modules/" + release
+        owner = next((block for block in raw.split("\n\n")
+                      if "\nP:" + PACKAGES[0] + "\n" in "\n" + block), "")
+        try:
+            index = path(directory + "/modules.dep")
+            match = "F:" + directory in owner.splitlines() and index.stat().st_size > 0
+        except FileNotFoundError:
+            match = False
+        except OSError:
+            pass
+    add("modules", "运行内核模块目录", "匹配", None if match is None else
+        "匹配" if match else "不匹配", "检查内核包和模块索引")
     for p in packages:
         if db and not marathon and p in OPTIONAL and OPTIONAL[p] not in db:
             add(p, p, None, "未安装 " + OPTIONAL[p], status="skip")
@@ -192,27 +175,14 @@ def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False)
         got = db.get(p, "缺包") if db else None
         if got != "缺包" and not re.fullmatch(VERSION, got or ""):
             got = None
-        if not strict:
-            add(p, p, "已安装", got, "安装数据库不可读或格式异常" if not got else "核对本地安装包",
-                "unknown" if not got else "fail" if got == "缺包" else "pass")
-            continue
-        add(p, p, versions.get(p), got, "安装数据库不可读或格式异常" if not got else
-            "缺少版本基线" if not versions else "核对本地安装包")
+        add(p, p, "已安装", got, "安装数据库不可读或格式异常" if not got else "核对本地安装包",
+            "unknown" if not got else "fail" if got == "缺包" else "pass")
     proxy = "iio-sensor-proxy-meizu20" if marathon else "iio-sensor-proxy"
     for p in (proxy + "-systemd", proxy + "-udev"):
         add(p, p, "已安装", ("已安装" if p in db else "缺包") if db else None, "核对传感器子包")
-    if strict:
-        floor = "1.38.0_git20261115-r0"
-        ver = db.get("libqmi") if db else None
-        valid = re.fullmatch(VERSION, ver or "")
-        cmp = run("apk", "version", "-t", ver, floor) if valid else None
-        add("libqmi", "libqmi", "≥ " + floor, ver if valid else "缺包" if db and not ver else None,
-            "核对 libqmi 版本", "pass" if cmp in ("=", ">") else
-            "fail" if cmp == "<" or (db and not ver) else "unknown")
-    else:
-        compatible = qmi_compatible(path("/usr/lib")) if db and "libqmi" in db else False if db else None
-        add("libqmi", "libqmi 定位接口", "可用", None if compatible is None else
-            "可用" if compatible else "不可用", "检查定位接口依赖")
+    compatible = qmi_compatible(path("/usr/lib")) if db and "libqmi" in db else False if db else None
+    add("libqmi", "libqmi 定位接口", "可用", None if compatible is None else
+        "可用" if compatible else "不可用", "检查定位接口依赖")
     progress(report)
     group = 1
     for unit in UNITS:
@@ -281,15 +251,14 @@ def save(file, obj):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--service", action="store_true")
-    parser.add_argument("--install", action="store_true", help="check the packaged installation baseline")
     args = parser.parse_args()
     if args.service:
         directory = Path(os.environ["XDG_RUNTIME_DIR"])
         with (directory / "meizu20-self-check.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            file = directory / ("meizu20-install-check.json" if args.install else "meizu20-self-check.json")
-            save(file, check(progress=lambda obj: save(file, obj), strict=args.install))
+            file = directory / "meizu20-self-check.json"
+            save(file, check(progress=lambda obj: save(file, obj)))
     else:
-        result = check(strict=args.install)
+        result = check()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])
