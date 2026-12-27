@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // NetworkPage.qml — one screen: interfaces (WiFi / USB NCM / cellular) with
 // IPv4+prefix, IPv6 and link state, then default route / DNS. Read-only:
-// netctl polls QNetworkInterface + /sys/class/net operstate + `ip route`
-// + /etc/resolv.conf every 2 s (no privileges, no external calls).
+// Read-only asynchronous ip snapshots while visible in the active app.
 pragma ComponentBehavior: Bound
 import QtQuick
 import org.kde.kirigami as Kirigami
@@ -10,6 +9,10 @@ import org.kde.kirigamiaddons.formcard as FormCard
 
 FormCard.FormCardPage {
 	id: page
+	readonly property bool watching: visible && Qt.application.state === Qt.ApplicationActive
+	onWatchingChanged: if (netctl) netctl.watch(page, watching)
+	Component.onCompleted: if (netctl) netctl.watch(page, watching)
+	Component.onDestruction: if (netctl) netctl.watch(page, false)
 	title: qsTr("Network")
 
 	FormCard.FormHeader { title: qsTr("Interfaces") }

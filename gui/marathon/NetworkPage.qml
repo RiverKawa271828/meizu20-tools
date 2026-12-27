@@ -9,6 +9,10 @@ import "Style.js" as Style
 
 Flickable {
 	id: page
+	readonly property bool watching: visible && Qt.application.state === Qt.ApplicationActive
+	onWatchingChanged: if (netctl) netctl.watch(page, watching)
+	Component.onCompleted: if (netctl) netctl.watch(page, watching)
+	Component.onDestruction: if (netctl) netctl.watch(page, false)
 
 	readonly property string pageTitle: qsTr("Network")
 	contentWidth: width
