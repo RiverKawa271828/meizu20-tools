@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+ check) [ "$#" = 2 ] && [ -d "$2" ] || exit 2 ;;
+ kernel-upgrade)
+    [ "$#" = 4 ] && [ -d "$2" ] && [ "$3" = --checked ] && [ "${#4}" = 64 ] || exit 2
+    case "$4" in *[!0-9a-f]*) exit 2;; esac ;;
+ status|discard-incomplete|trial-revert|trial-discard|kernel-resume|clear-cache)
+    [ "$#" = 1 ] || exit 2 ;;
+ *) exit 2 ;;
+esac
+exec /usr/bin/python3 -IBu /usr/libexec/meizu20-update.pyz "$@"

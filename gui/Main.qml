@@ -17,6 +17,7 @@ Kirigami.ApplicationWindow {
 	width: 400
 	height: 700
 	visible: true
+	onClosing: function(close) { if (nuraUpdate && nuraUpdate.busy) close.accepted = false }
 	title: qsTr("Meizu20-Tools")
 
 	pageStack.initialPage: MenuPage {}
@@ -26,6 +27,12 @@ Kirigami.ApplicationWindow {
 
 		FormCard.FormCard {
 			FormCard.FormButtonDelegate {
+                text: "Nura 系统升级"
+                description: "本地检查、保数据升级与回退"
+                icon.name: "system-software-update"
+                onClicked: applicationWindow().pageStack.push(Qt.resolvedUrl("UpdatePage.qml"))
+            }
+            FormCard.FormButtonDelegate {
 				text: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check"
 				description: Qt.locale().name.startsWith("zh") ? "一键检查系统与硬件" : "Check system and hardware offline"
 				icon.name: "tools-report-bug"

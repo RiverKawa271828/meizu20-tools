@@ -56,6 +56,7 @@ extern "C" {
 #include <QProcess>
 #include <QDateTime>
 #include <QRegularExpression>
+#include <QStringDecoder>
 #include <QSettings>
 #include <QTime>
 #include <QObject>
@@ -1275,6 +1276,73 @@ private:
 #include <QStandardPaths>
 #include <QTimer>
 
+class NuraUpdater : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QString output READ output NOTIFY changed)
+    Q_PROPERTY(QString offer READ offer NOTIFY changed)
+    QProcess proc;
+    QStringDecoder decode{QStringDecoder::Utf8};
+    QString log, next, token, directory, action;
+    bool active = false;
+    void readOutput() {
+        log += decode(proc.readAll());
+        emit changed();
+    }
+public:
+    NuraUpdater() {
+        proc.setProcessChannelMode(QProcess::MergedChannels);
+        connect(&proc, &QProcess::readyRead, this, &NuraUpdater::readOutput);
+        connect(&proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) {
+                active = false;
+                log = proc.errorString();
+                emit changed();
+            }
+        });
+        connect(&proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+            readOutput();
+            active = false;
+            if (code == 0 && status == QProcess::NormalExit && action == "check") {
+                auto m = QRegularExpression("(?m)^KERNEL=([a-f0-9]{64})$").match(log);
+                if (m.hasMatch()) {
+                    token = m.captured(1);
+                    next = "kernel-upgrade";
+                    log.remove(m.capturedStart(), m.capturedLength());
+                }
+            } else if (code != 0 || status != QProcess::NormalExit) {
+                log += QStringLiteral("\n操作未完成，请查询状态。");
+            }
+            emit changed();
+        });
+    }
+    bool busy() const { return active; }
+    QString output() const { return log; }
+    QString offer() const { return next; }
+    Q_INVOKABLE void run(QString verb, QUrl folder) {
+        if (active) return;
+        QStringList args{"/usr/libexec/meizu20-update", verb};
+        if (verb == "check") {
+            if (!folder.isLocalFile()) return;
+            directory = folder.toLocalFile();
+            args << directory;
+        } else if (verb == "kernel-upgrade") {
+            if (next != verb || folder.toLocalFile() != directory || token.isEmpty()) return;
+            args << directory << "--checked" << token;
+        }
+        decode.resetState();
+        action = verb;
+        token.clear();
+        next.clear();
+        log.clear();
+        active = true;
+        emit changed();
+        proc.start("/usr/bin/pkexec", args);
+    }
+signals:
+    void changed();
+};
+
 class SelfCheck : public QObject {
 	Q_OBJECT
 	Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -1478,6 +1546,7 @@ int main(int argc, char **argv) {
 	NfcCtl nfc;
 	InfraredCtl infrared;
 	FingerprintCtl fingerprint;
+	NuraUpdater updater;
 	SelfCheck selfCheck;
 	RingCtl ctl;
 	GnssCtl gnss;
@@ -1492,6 +1561,7 @@ int main(int argc, char **argv) {
 	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
 	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
 	engine.rootContext()->setContextProperty(QStringLiteral("fingerprint"), &fingerprint);
+	engine.rootContext()->setContextProperty(QStringLiteral("nuraUpdate"), &updater);
 	engine.rootContext()->setContextProperty(QStringLiteral("selfCheck"), &selfCheck);
 	engine.load(QUrl::fromLocalFile(qmlPath));
 	if (engine.rootObjects().isEmpty())

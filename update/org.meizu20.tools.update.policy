@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <action id="org.meizu20.tools.update">
+    <description>Nura local system update</description>
+    <message>Authorize the selected Nura update operation</message>
+    <message xml:lang="zh_CN">授权本次 Nura 系统更新操作</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/meizu20-update</annotate>
+  </action>
+</policyconfig>

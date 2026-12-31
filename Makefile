@@ -51,3 +51,10 @@ install-self-check:
 	install -Dm644 gui/SelfCheckPage.qml $(DESTDIR)$(PREFIX)/share/ringlight/SelfCheckPage.qml
 	install -Dm644 org.meizu20.tools.self-check.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.meizu20.tools.self-check.policy
 	install -Dm755 meizu20-run-check $(DESTDIR)$(PREFIX)/libexec/meizu20-run-check
+
+# The shared backend is built for this distribution by the device recipe.
+.PHONY: install-update-ui
+install-update-ui:
+	install -Dm644 gui/UpdatePage.qml $(DESTDIR)$(PREFIX)/share/ringlight/UpdatePage.qml
+	install -Dm755 update/meizu20-update $(DESTDIR)$(PREFIX)/libexec/meizu20-update
+	install -Dm644 update/org.meizu20.tools.update.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.meizu20.tools.update.policy
