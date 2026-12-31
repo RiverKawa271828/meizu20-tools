@@ -32,7 +32,11 @@ class Checks(unittest.TestCase):
             self.write("/lib/firmware/cirrus/" + str(i))
         for name in ("spk", "rcv"):
             self.write("/lib/firmware/" + name + "-music.txt")
-        self.answers = {"apk": "=", "ActiveState": "active", "MainPID": "42",
+        self.write("sys/devices/1c00000.pcie/phy3/index", "3")
+        radio = self.root / "sys/class/ieee80211/phy3"
+        radio.parent.mkdir(parents=True)
+        radio.symlink_to(self.root / "sys/devices/1c00000.pcie/phy3")
+        self.answers = {"iw": "WoWLAN is enabled: wake up on magic packet", "apk": "=", "ActiveState": "active", "MainPID": "42",
                         "NFailedUnits": "0", "busctl": "b true",
                         "LoadState,UnitFileState": "LoadState=loaded\nUnitFileState=disabled",
                         "journalctl": "private CSPL protection RUNNING"}
@@ -54,6 +58,14 @@ class Checks(unittest.TestCase):
         self.rows = {r["id"]: r["status"] for r in report["rows"]}
         self.assertEqual(len(self.rows), len(report["rows"]))
         return report
+
+    def test_wowlan_readback(self):
+        self.answers["iw"] = "WoWLAN is disabled."
+        self.check()
+        self.assertEqual(self.rows["service.meizu-wowlan"], "fail")
+        self.answers["iw"] = None
+        self.check()
+        self.assertEqual(self.rows["service.meizu-wowlan"], "unknown")
 
     def test_good(self):
         report = self.check()
